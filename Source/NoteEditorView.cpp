@@ -532,7 +532,7 @@ void NoteRoll::mouseDrag (const MouseEvent& e)
         else if (drag == Drag::time)
         {
             int64_t off = n.timeOffset + (int64_t) std::llround ((double) d.x / pxPerSec * sr());
-            off = jlimit<int64_t> (-n.start, len - n.end, off); // stay inside the take
+            off = std::clamp<int64_t> (off, -n.start, len - n.end); // stay inside the take
             n.timeOffset = off;
         }
     }
@@ -690,7 +690,7 @@ NoteEditorComponent::NoteEditorComponent (AmethystTuneProcessor& p)
                     case fFormant: n.formant = (float) v; break;
                     case fGain:    n.gainDb = (float) v; break;
                     case fTime:
-                        n.timeOffset = jlimit<int64_t> (-n.start, len - n.end, (int64_t) std::llround (v * 0.001 * rate));
+                        n.timeOffset = std::clamp<int64_t> ((int64_t) std::llround (v * 0.001 * rate), -n.start, len - n.end);
                         break;
                     default: break;
                 }
@@ -893,7 +893,7 @@ bool NoteEditorComponent::keyPressed (const KeyPress& k)
         const auto step = (int64_t) ((mods.isAltDown() ? 0.002 : 0.010) * rate) * (code == KeyPress::rightKey ? 1 : -1);
         const int64_t len = ve.getTakeLength();
         editSelected ([step, len] (edit::Note& n)
-        { n.timeOffset = jlimit<int64_t> (-n.start, len - n.end, n.timeOffset + step); }, "Nudge timing");
+        { n.timeOffset = std::clamp<int64_t> (n.timeOffset + step, -n.start, len - n.end); }, "Nudge timing");
         return true;
     }
     return false;

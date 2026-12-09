@@ -41,7 +41,7 @@ public:
         int blocks = 0;
         while (pos < beat.size())
         {
-            const int n = (int) juce::jmin<size_t> (blockSize, beat.size() - pos);
+            const int n = (int) std::min<size_t> (blockSize, beat.size() - pos);
             buf.setSize (buf.getNumChannels(), n, false, false, true);
             buf.clear();
             for (int i = 0; i < n; ++i)

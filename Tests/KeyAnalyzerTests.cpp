@@ -15,7 +15,7 @@ public:
     {
         a.prepare (rate);
         for (size_t i = 0; i < x.size(); i += 512)
-            a.process (x.data() + i, (int) juce::jmin<size_t> (512, x.size() - i));
+            a.process (x.data() + i, (int) std::min<size_t> (512, x.size() - i));
     }
 
     void expectKey (const juce::String& label, const std::vector<float>& x, const juce::String& expected,
@@ -67,7 +67,7 @@ public:
             int k; float c;
             for (size_t i = 0; i < x.size(); i += 512)
             {
-                a.process (x.data() + i, (int) juce::jmin<size_t> (512, x.size() - i));
+                a.process (x.data() + i, (int) std::min<size_t> (512, x.size() - i));
                 if (a.consumeNewLock (k, c)) locks.push_back (k);
             }
             juce::String seq;
