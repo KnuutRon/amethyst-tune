@@ -346,6 +346,10 @@ AmethystTuneEditor::AmethystTuneEditor (AmethystTuneProcessor& p)
     autoBtn.onClick     = [this] { proc.setKeyMode (AmethystTuneProcessor::keyModeAuto); };
     manualBtn.onClick   = [this] { proc.setKeyMode (AmethystTuneProcessor::keyModeManual); };
     redetectBtn.onClick = [this] { proc.requestRedetect(); };
+    altBtn.setTooltip ("Detection's second choice. Click to use this key instead (switches to Manual). "
+                       "Most mix-ups are between relative major/minor keys, which share the same notes.");
+    altBtn.onClick = [this] { if (akAlt >= 0) proc.useKey (akAlt); };
+    addChildComponent (altBtn);
 
     editNotesBtn.setTooltip ("Open the note editor: record the vocal, then edit pitch, timing and more note by note");
     editNotesBtn.setClickingTogglesState (false);
@@ -404,6 +408,9 @@ void AmethystTuneEditor::timerCallback()
         akScSignal = proc.sidechainHasSignal.load();
         akScActive = proc.analysingSidechain.load();
         ++akPulse;
+        altBtn.setVisible (akAlt >= 0 && akAlt != akLocked);
+        if (akAlt >= 0)
+            altBtn.setButtonText ("alt: " + String (scales::kKeyNames[akAlt % 12]) + (akAlt >= 12 ? " minor" : " major"));
         autoBtn.setToggleState (akAutoMode, dontSendNotification);
         manualBtn.setToggleState (! akAutoMode, dontSendNotification);
         repaint (autoKeyArea);
@@ -485,12 +492,7 @@ void AmethystTuneEditor::paintAutoKeyPanel (Graphics& g)
     const float stateW = GlyphArrangement::getStringWidth (g.getCurrentFont(), stateText) + 8.0f;
     g.drawText (stateText, status.removeFromLeft (stateW), Justification::centredLeft);
 
-    if (akAlt >= 0)
-    {
-        g.setColour (theme::textDim);
-        g.setFont (Font (FontOptions (10.5f)));
-        g.drawText ("alt: " + keyName (akAlt), status, Justification::centredLeft);
-    }
+    // (the runner-up key is the clickable altBtn component in this row)
 
     // Sidechain indicator: lit when beat is coming in; "VOCAL" when falling back
     const bool lit = akScSignal;
@@ -655,6 +657,12 @@ void AmethystTuneEditor::resized()
         autoBtn.setBounds (row.removeFromLeft (62));
         manualBtn.setBounds (row.removeFromLeft (72).withTrimmedLeft (4));
         redetectBtn.setBounds (row.removeFromRight (92));
+
+        // Status row: [state text][alt button][sidechain indicator 92]
+        auto status = autoKeyArea.reduced (10, 8).withTrimmedTop (26 + 6 + 30).removeFromTop (18);
+        status.removeFromRight (92);
+        status.removeFromLeft (76);
+        altBtn.setBounds (status);
     }
     left.removeFromTop (8);
     noteArea = left;

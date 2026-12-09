@@ -109,6 +109,8 @@ private:
     Knob doubler, drive, dlyMix, dlyFb, revMix, revSize;
     ChoiceBox syncBox;
     juce::TextButton autoBtn { "AUTO" }, manualBtn { "MANUAL" }, redetectBtn { "RE-DETECT" };
+    juce::TextButton altBtn;           // "alt: A minor" - click to use the runner-up key
+    juce::TooltipWindow tooltips { this, 600 };
 
     juce::Rectangle<int> headerArea, noteArea, autoKeyArea, tuneArea, fxArea;
 

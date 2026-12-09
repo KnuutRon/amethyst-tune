@@ -180,6 +180,19 @@ void AmethystTuneProcessor::processBlock (juce::AudioBuffer<float>& buffer, juce
     if (numSamples == 0 || buffer.getNumChannels() == 0)
         return;
 
+    // Safety: a single NaN/Inf from upstream would otherwise get stuck in the
+    // filters, delay and reverb and turn into full-scale noise for good.
+    for (int ch = 0; ch < std::min (numIn, buffer.getNumChannels()); ++ch)
+    {
+        float* d = buffer.getWritePointer (ch);
+        for (int i = 0; i < numSamples; ++i)
+        {
+            const float v = d[i];
+            if (! (std::abs (v) <= 8.0f)) // also catches NaN
+                d[i] = std::isfinite (v) ? juce::jlimit (-8.0f, 8.0f, v) : 0.0f;
+        }
+    }
+
     TuneEngine::Params tp;
     tp.key = (int) pKey->load();
     tp.scale = (int) pScale->load();
@@ -280,6 +293,44 @@ void AmethystTuneProcessor::processBlock (juce::AudioBuffer<float>& buffer, juce
                 L[start + i] = 0.5f * (L[start + i] + S[i]);
         }
     }
+
+    protectOutput (L, R, numSamples);
+}
+
+// Last line of defence for ears and speakers: if anything inside ever goes
+// non-finite or runs away, mute this block, reset all DSP state and fade back
+// in. Normal audio (even well above 0 dBFS) passes untouched.
+void AmethystTuneProcessor::protectOutput (float* L, float* R, int numSamples) noexcept
+{
+    constexpr float kRunaway = 16.0f; // +24 dBFS: never a legitimate vocal level
+    constexpr float kCeiling = 4.0f;  // +12 dBFS hard safety ceiling
+
+    bool bad = false;
+    for (int i = 0; i < numSamples && ! bad; ++i)
+    {
+        if (! (std::abs (L[i]) < kRunaway)) bad = true;
+        if (R != nullptr && ! (std::abs (R[i]) < kRunaway)) bad = true;
+    }
+
+    if (bad)
+    {
+        engine.reset();
+        fx.reset();
+        std::fill (L, L + numSamples, 0.0f);
+        if (R != nullptr) std::fill (R, R + numSamples, 0.0f);
+        safetyFade = 0.0f;
+        safetyResets.fetch_add (1, std::memory_order_relaxed);
+        return;
+    }
+
+    const float step = (float) (1.0 / (0.03 * currentSampleRate)); // 30 ms fade-in after a reset
+    for (int i = 0; i < numSamples; ++i)
+    {
+        float g = 1.0f;
+        if (safetyFade < 1.0f) { safetyFade = std::min (1.0f, safetyFade + step); g = safetyFade; }
+        L[i] = juce::jlimit (-kCeiling, kCeiling, L[i] * g);
+        if (R != nullptr) R[i] = juce::jlimit (-kCeiling, kCeiling, R[i] * g);
+    }
 }
 
 int AmethystTuneProcessor::getNumPrograms() { return presets::kNumPresets; }
@@ -352,6 +403,14 @@ void AmethystTuneProcessor::applyDetectedKey (int key)
     setParamWithGesture ("key", (float) (key % 12));
     setParamWithGesture ("scale", key >= 12 ? 2.0f : 1.0f); // Scales.h: 1 = Major, 2 = Minor
     applyingAutoKey = false;
+}
+
+void AmethystTuneProcessor::useKey (int key)
+{
+    if (key < 0 || key > 23) return;
+    setKeyMode (keyModeManual); // first, so detection can't immediately override it
+    setParamWithGesture ("key", (float) (key % 12));
+    setParamWithGesture ("scale", key >= 12 ? 2.0f : 1.0f);
 }
 
 void AmethystTuneProcessor::setKeyMode (KeyMode mode)

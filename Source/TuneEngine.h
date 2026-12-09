@@ -88,7 +88,7 @@ public:
         lpState = 0.0f;
         n = 0; detN = 0; decimCount = 0; hopCount = 0;
         curVoiced = false; curPeriod = unvoicedP; histCount = 0;
-        markHead = 0; markCount = 0; haveMark = false; lastMark = 0;
+        markHead = 0; markCount = 0; haveMark = false; lastMarkVoiced = false; lastMark = 0;
         nextSynth = 0.0; lastSynthPos = 0;
         smCorr = 0.0f; lastTarget = -1; heldTime = 0.0f; wasVoiced = false;
         uiDetectedMidi = -1.0f; uiCorrectedMidi = -1.0f; uiTargetNote = -1;
@@ -100,8 +100,21 @@ public:
     int getLatencySamples() const { return D + G; }
 
     // In-place processing. R may be nullptr for mono.
-    void process (float* L, float* R, int numSamples, const Params& p)
+    void process (float* L, float* R, int numSamples, const Params& params)
     {
+        // Mix: blending the untuned vocal with a slightly different-pitched copy
+        // of itself comb-filters ("gurgle"/chorus). When not transposing, Mix
+        // therefore scales how much correction is applied (phase-coherent) and
+        // only the last bit near 0 % crossfades to the dry signal. With a pitch
+        // shift it stays a parallel blend (layering an octave adlib on the dry).
+        Params p = params;
+        float outMix = p.mix;
+        if (std::abs (p.shiftSemis) < 0.5f)
+        {
+            p.amount *= p.mix;
+            outMix = juce_clamp (p.mix * 4.0f, 0.0f, 1.0f);
+        }
+
         const float formantF = std::pow (2.0f, juce_clamp (p.formantSemis, -12.0f, 12.0f) / 12.0f);
 
         // Dry consonants only make sense when the vocal isn't being transposed;
@@ -150,7 +163,11 @@ public:
 
             const int64_t t = v - G; // output time
             const size_t o = (size_t) (t & kMask);
-            const float w = std::max (wsum[o], 0.3f);
+            // Only normalise where grains pile up (pitch raised). Where they
+            // overlap less than 100 % (pitch lowered, formants raised) the Hann
+            // tapers must stay tapers: dividing by a small window sum turned
+            // them into rectangles -> clicks and crackle.
+            const float w = std::max (wsum[o], 1.0f);
             const float yl = olaL[o] / w;
             const float yr = olaR[o] / w;
             olaL[o] = 0.0f; olaR[o] = 0.0f; wsum[o] = 0.0f;
@@ -163,9 +180,9 @@ public:
             const float wl = yl + k * (dl - yl);
             const float wr = yr + k * (dr - yr);
 
-            L[i] = dl + p.mix * (wl - dl);
+            L[i] = dl + outMix * (wl - dl);
             if (R != nullptr)
-                R[i] = dr + p.mix * (wr - dr);
+                R[i] = dr + outMix * (wr - dr);
 
             ++n;
         }
@@ -274,9 +291,12 @@ private:
             if (mn > 0.3f) { protTarget = 1.0f; setUnvoiced(); return; }
         }
 
-        // Voiced, but breathy/noisy frames get partial protection
+        // Voiced frames stay tuned. Only clearly noisy ones (voiced fricatives,
+        // very breathy onsets) lean towards dry: blending the dry vocal into a
+        // sustained, re-pitched note phases against it and sounds gurgly.
         const float aperiodicity = yin[(size_t) best];
-        protTarget = std::max (sibilance, juce_clamp ((aperiodicity - 0.12f) / 0.18f, 0.0f, 1.0f));
+        protTarget = std::max (juce_clamp ((sibilance - 0.25f) / 0.25f, 0.0f, 1.0f),
+                               juce_clamp ((aperiodicity - 0.22f) / 0.08f, 0.0f, 1.0f));
 
         // Parabolic interpolation
         float tauF = (float) best;
@@ -322,12 +342,14 @@ private:
     void generateMarks()
     {
         const float P = curVoiced ? curPeriod : unvoicedP;
-        const int64_t limit = n - (int64_t) (0.5f * P) - 1;
+        // Leave room for the alignment search (+-0.2 P) and its one-period window
+        const int64_t limit = n - (int64_t) P - 2;
 
         if (! haveMark || lastMark < limit - 4 * (int64_t) Pmax)
         {
             haveMark = true;
             lastMark = limit;
+            lastMarkVoiced = false;
             pushMark (limit, P, curVoiced);
             return;
         }
@@ -337,20 +359,70 @@ private:
             int64_t c = lastMark + (int64_t) std::lround (P);
             if (curVoiced)
             {
-                // Snap to the local waveform peak so grains stay pitch-synchronous
-                const int r = (int) (0.25f * P);
-                float bestV = -1e9f;
-                int64_t bp = c;
-                for (int64_t j = c - r; j <= c + r; ++j)
-                {
-                    const float vv = monoLP[(size_t) (j & kMask)];
-                    if (vv > bestV) { bestV = vv; bp = j; }
-                }
-                c = bp;
+                // First voiced mark: snap to the waveform peak. After that, place
+                // each mark where the waveform best matches the previous period.
+                // Peak picking alone flips between similar peaks in a period,
+                // which makes uneven grains -> the rough, "phlegmy" PSOLA sound.
+                c = lastMarkVoiced ? alignToPrevious (lastMark, c, P) : snapToPeak (c, P);
             }
             pushMark (c, P, curVoiced);
             lastMark = c;
+            lastMarkVoiced = curVoiced;
         }
+    }
+
+    int64_t snapToPeak (int64_t c, float P) const
+    {
+        const int r = (int) (0.25f * P);
+        float bestV = -1e9f;
+        int64_t bp = c;
+        for (int64_t j = c - r; j <= c + r; ++j)
+        {
+            const float vv = monoLP[(size_t) (j & kMask)];
+            if (vv > bestV) { bestV = vv; bp = j; }
+        }
+        return bp;
+    }
+
+    // Normalised cross-correlation of one period around the previous mark with
+    // candidates around 'c' (coarse search on a stride, then refine).
+    int64_t alignToPrevious (int64_t prev, int64_t c, float P) const
+    {
+        const int r = std::max (1, (int) (0.2f * P));
+        const int halfWin = std::max (4, (int) (0.5f * P));
+        const int s = std::max (1, (int) (P / 48.0f));
+
+        auto score = [&] (int64_t cand)
+        {
+            double xy = 0.0, yy = 1.0e-12;
+            for (int j = -halfWin; j <= halfWin; j += s)
+            {
+                const float x = monoLP[(size_t) ((prev + j) & kMask)];
+                const float y = monoLP[(size_t) ((cand + j) & kMask)];
+                xy += (double) x * y;
+                yy += (double) y * y;
+            }
+            return xy / std::sqrt (yy);
+        };
+
+        int64_t best = c;
+        double bestS = -1.0e300;
+        for (int d = -r; d <= r; d += s)
+        {
+            const double sc = score (c + d);
+            if (sc > bestS) { bestS = sc; best = c + d; }
+        }
+        if (s > 1)
+        {
+            const int64_t coarse = best;
+            for (int d = -s + 1; d < s; ++d)
+            {
+                if (d == 0) continue;
+                const double sc = score (coarse + d);
+                if (sc > bestS) { bestS = sc; best = coarse + d; }
+            }
+        }
+        return best;
     }
 
     // ---------------------------------------------------------------- correction
@@ -443,6 +515,13 @@ private:
         lastSynthPos = sm;
         const float ratio = computeRatio (p, P, voiced, dt);
 
+        // Grains spaced wider than they are long (pitch lowered / formants
+        // raised) leave the classic PSOLA gaps between periods; keep the
+        // loudness about the same by compensating the energy lost to them.
+        const float hop = voiced ? std::max (P / ratio, 8.0f) : std::max (half, 8.0f);
+        const float cover = half / hop;
+        const float gain = cover < 1.0f ? std::min (2.0f, 1.0f / std::sqrt (cover)) : 1.0f;
+
         const int h = std::max (1, (int) half);
         const float invHalf = 1.0f / half;
         constexpr float pi = 3.14159265358979f;
@@ -456,12 +535,15 @@ private:
             const float sL = inL[i0] + fr * (inL[i1] - inL[i0]);
             const float sR = inR[i0] + fr * (inR[i1] - inR[i0]);
             const size_t o = (size_t) ((sm + k) & kMask);
-            olaL[o] += w * sL;
-            olaR[o] += w * sR;
+            olaL[o] += w * gain * sL;
+            olaR[o] += w * gain * sR;
             wsum[o] += w;
         }
 
-        nextSynth += std::max ((double) (P / ratio), 8.0);
+        // Voiced: one grain per output period (that's what sets the pitch).
+        // Unvoiced noise has no pitch: keep a 50 % overlap (constant-sum Hann)
+        // so breaths and consonants come through smooth instead of chopped.
+        nextSynth += (double) hop;
     }
 
     // ---------------------------------------------------------------- state
@@ -493,7 +575,7 @@ private:
 
     std::array<Mark, kMarks> marks {};
     int markHead = 0, markCount = 0;
-    bool haveMark = false;
+    bool haveMark = false, lastMarkVoiced = false;
     int64_t lastMark = 0;
 
     double nextSynth = 0.0;

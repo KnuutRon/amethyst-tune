@@ -48,6 +48,7 @@ public:
     bool isAutoKeyMode() const { return (int) pKeyMode->load() == keyModeAuto; }
     void setKeyMode (KeyMode mode);        // message thread
     void requestRedetect();                // message thread: clear history, back to Auto
+    void useKey (int key);                 // message thread: apply key 0..23 by hand (-> Manual)
     AutoKeyDetector& getAutoKey() { return autoKey; }
     std::atomic<bool> sidechainHasSignal { false }; // sidechain above -60 dBFS right now
     std::atomic<bool> analysingSidechain { false }; // false = falling back to the vocal input
@@ -59,8 +60,11 @@ public:
     TuneEngine& getEngine() { return engine; }
     VocalEditor& getVocalEditor() { return vocalEdit; }
     std::atomic<int> presetChangeCounter { 0 };
+    std::atomic<int> safetyResets { 0 }; // times the output guard had to step in
 
 private:
+    void protectOutput (float* L, float* R, int numSamples) noexcept;
+    float safetyFade = 1.0f;
     void parameterChanged (const juce::String& parameterID, float newValue) override;
     void handleAsyncUpdate() override;
     void applyDetectedKey (int key);       // message thread

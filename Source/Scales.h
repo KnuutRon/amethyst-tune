@@ -10,14 +10,17 @@ namespace scales
         int mask; // bit N set = pitch class N semitones above the key is allowed
     };
 
-    constexpr int bits (int a, int b = -1, int c = -1, int d = -1, int e = -1, int f = -1, int g = -1)
+    constexpr int bits (int a, int b = -1, int c = -1, int d = -1, int e = -1, int f = -1, int g = -1, int h = -1)
     {
         int m = 0;
-        for (int v : { a, b, c, d, e, f, g })
+        for (int v : { a, b, c, d, e, f, g, h })
             if (v >= 0) m |= (1 << v);
         return m;
     }
 
+    // New scales are only ever appended: the Scale parameter stores the index,
+    // so reordering would change the scale in saved projects. (Auto Key relies
+    // on 1 = Major and 2 = Minor.)
     inline const Scale kScales[] = {
         { "Chromatic",        0xFFF },
         { "Major",            bits (0, 2, 4, 5, 7, 9, 11) },
@@ -29,6 +32,25 @@ namespace scales
         { "Dorian",           bits (0, 2, 3, 5, 7, 9, 10) },
         { "Phrygian",         bits (0, 1, 3, 5, 7, 8, 10) },
         { "Mixolydian",       bits (0, 2, 4, 5, 7, 9, 10) },
+        // ---- added in 1.1
+        { "Melodic Minor",    bits (0, 2, 3, 5, 7, 9, 11) },
+        { "Lydian",           bits (0, 2, 4, 6, 7, 9, 11) },
+        { "Locrian",          bits (0, 1, 3, 5, 6, 8, 10) },
+        { "Phrygian Dominant",bits (0, 1, 4, 5, 7, 8, 10) },
+        { "Major Blues",      bits (0, 2, 3, 4, 7, 9) },
+        { "Harmonic Major",   bits (0, 2, 4, 5, 7, 8, 11) },
+        { "Hungarian Minor",  bits (0, 2, 3, 6, 7, 8, 11) },
+        { "Double Harmonic",  bits (0, 1, 4, 5, 7, 8, 11) },
+        { "Neapolitan Minor", bits (0, 1, 3, 5, 7, 8, 11) },
+        { "Japanese (In)",    bits (0, 1, 5, 7, 8) },
+        { "Hirajoshi",        bits (0, 2, 3, 7, 8) },
+        { "Egyptian",         bits (0, 2, 5, 7, 10) },
+        { "Whole Tone",       bits (0, 2, 4, 6, 8, 10) },
+        { "Diminished (W-H)", bits (0, 2, 3, 5, 6, 8, 9, 11) },
+        { "Bebop Dominant",   bits (0, 2, 4, 5, 7, 9, 10, 11) },
+        { "Root + 5th",       bits (0, 7) },   // hard robotic: only root and fifth
+        { "Minor Triad",      bits (0, 3, 7) },
+        { "Major Triad",      bits (0, 4, 7) },
     };
     constexpr int kNumScales = (int) (sizeof (kScales) / sizeof (kScales[0]));
 

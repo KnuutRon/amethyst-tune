@@ -5,7 +5,8 @@ It builds as **AU + VST3** for macOS (Apple Silicon and Intel), so it works in F
 
 ## Features
 - **Pitch correction**: YIN pitch detection with formant-preserving PSOLA pitch shifting
-- **Key + Scale**: Chromatic, Major, Minor, Harmonic Minor, Pentatonics, Blues, Dorian, Phrygian, Mixolydian
+- **Key + Scale**: 28 scales: Chromatic, Major, Minor, Harmonic/Melodic Minor, Pentatonics, Blues, Major Blues, all modes,
+  Phrygian Dominant, Hungarian Minor, Double Harmonic, Japanese, Hirajoshi, Whole Tone, Diminished, triads, Root + 5th and more
 - **Retune Speed**: 0 ms is the hard robotic snap; higher values sound more natural
 - **Humanize**: slows correction on held notes so they keep natural movement
 - **Flex**: only corrects notes you're already close to, so slides, scoops and bends stay natural
@@ -18,10 +19,13 @@ It builds as **AU + VST3** for macOS (Apple Silicon and Intel), so it works in F
     Changing Key or Scale by hand switches to Manual automatically, so detection never overrides you.
   - **RE-DETECT** forgets what it heard and starts over.
   - The panel shows the detected key, confidence %, status (Listening... / Detected / Manual), the
-    runner-up key ("alt", often the relative major/minor) and a light showing whether the sidechain has signal.
+    runner-up key ("alt", often the relative major/minor; click it to use that key) and a light showing whether the sidechain has signal.
     With no beat on the sidechain it analyses the vocal instead ("VOCAL IN").
   - The detected key and mode are saved with your project.
-- **Amount, Formant, Pitch (±12 st), Mix, Output**
+- **Amount, Formant, Pitch (±12 st), Mix, Output**. With Pitch at 0, Mix scales the correction (no gurgly
+  dry/wet phasing); with Pitch shifted it layers the shifted voice over the dry one
+- **Safety guard**: bad input (NaN/Inf) is cleaned, and if the output ever runs away the plugin mutes,
+  resets and fades back in instead of producing loud noise
 - **Vocal FX**: Doubler, Drive (saturation), tempo-synced ping-pong Delay, Reverb
 - Live pitch graph (input vs. tuned) and a note/cents readout
 - **Note editor** (EDIT NOTES button): record the vocal once, then fix it note by note in a piano roll (see below)
@@ -30,6 +34,10 @@ It builds as **AU + VST3** for macOS (Apple Silicon and Intel), so it works in F
 Natural Polish · Travis Scott Style · Lil Uzi Vert Style · Playboi Carti Style (Baby) · Future Style ·
 Young Thug Style · Don Toliver Style · Gunna Style · Lil Baby Style · Juice WRLD Style · Yeat Style ·
 Ken Carson Style · 21 Savage Style · 808s Robot · Pitched-Down Adlib · Chipmunk Adlib
+
+Everyday: Transparent Fix · Rap Verse (Subtle) · Pop Lead · R&B Smooth · Melodic Rap · Trap Hook (Hard) · Drill ·
+Rage / Emo · Afrobeats · Backing Vocals (Wide) · Vocal Stack / Double · Octave Up Layer · Octave Down Layer ·
+Demon Voice · Whisper / Breathy
 
 Presets don't change **Key/Scale**. Set those to match your beat. The artist presets are "in the style of"
 starting points. They aren't official settings and aren't affiliated with any artist.

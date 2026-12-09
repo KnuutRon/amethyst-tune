@@ -6,7 +6,7 @@ if(APPLE AND NOT CMAKE_OSX_ARCHITECTURES)
 endif()
 set(CMAKE_OSX_DEPLOYMENT_TARGET "11.0" CACHE STRING "Minimum macOS version")
 
-project(AmethystTune VERSION 1.0.0 LANGUAGES C CXX)
+project(AmethystTune VERSION 1.1.0 LANGUAGES C CXX)
 
 set(CMAKE_CXX_STANDARD 17)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
@@ -84,6 +84,7 @@ if(AMETHYST_BUILD_TESTS)
         Tests/KeyAnalyzerTests.cpp
         Tests/ProcessorTests.cpp
         Tests/NoteEditorTests.cpp
+        Tests/EngineStressTests.cpp
         Source/PluginProcessor.cpp
         Source/PluginEditor.cpp
         Source/VocalEditor.cpp
