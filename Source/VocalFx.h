@@ -130,13 +130,18 @@ public:
     }
 
 private:
+    // Wrap with integers. The old float version could round 'writePos - delay
+    // + size' up to exactly 'size' on large buffers (a 4 s delay line is
+    // ~384k samples at 96 kHz, where float steps are 1/32 sample) and read one
+    // past the end: garbage that the feedback loop then recirculated.
     static float readFrac (const std::vector<float>& buf, int size, int writePos, float delay)
     {
-        float rp = (float) writePos - delay;
-        while (rp < 0.0f) rp += (float) size;
-        const int i0 = (int) rp;
-        const int i1 = (i0 + 1) % size;
-        const float fr = rp - (float) i0;
+        const double rp = (double) writePos - (double) delay;
+        const double fl = std::floor (rp);
+        const float fr = (float) (rp - fl);
+        int i0 = (int) fl % size;
+        if (i0 < 0) i0 += size;
+        const int i1 = i0 + 1 < size ? i0 + 1 : 0;
         return buf[(size_t) i0] + fr * (buf[(size_t) i1] - buf[(size_t) i0]);
     }
 
