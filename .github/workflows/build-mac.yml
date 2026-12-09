@@ -66,7 +66,8 @@ jobs:
           pkgbuild --analyze --root "$STAGE" pkg/components.plist
           i=0
           while /usr/libexec/PlistBuddy -c "Print :$i" pkg/components.plist >/dev/null 2>&1; do
-            /usr/libexec/PlistBuddy -c "Set :$i:BundleIsRelocatable false" pkg/components.plist
+            /usr/libexec/PlistBuddy -c "Delete :$i:BundleIsRelocatable" pkg/components.plist >/dev/null 2>&1 || true
+            /usr/libexec/PlistBuddy -c "Add :$i:BundleIsRelocatable bool false" pkg/components.plist
             i=$((i+1))
           done
 
