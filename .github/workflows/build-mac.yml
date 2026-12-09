@@ -4,6 +4,11 @@ on:
   push:
   workflow_dispatch:
 
+# A newer push cancels an older run that is still queued or running
+concurrency:
+  group: build-${{ github.ref }}
+  cancel-in-progress: true
+
 jobs:
   build:
     runs-on: macos-latest
@@ -43,7 +48,42 @@ jobs:
           codesign --force --deep -s - "dist/Amethyst Tune.component"
           cd dist && zip -r -y ../AmethystTune-mac.zip .
 
+      # 4) Double-click installer (.pkg): installs both plugins into /Library/Audio/Plug-Ins
+      - name: Build .pkg installer
+        run: |
+          set -e
+          VERSION="$(sed -n 's/^project(AmethystTune VERSION \([0-9.]*\).*/\1/p' CMakeLists.txt)"
+          STAGE=pkg/root
+          mkdir -p "$STAGE/Library/Audio/Plug-Ins/VST3" "$STAGE/Library/Audio/Plug-Ins/Components" pkg/scripts
+          cp -R "dist/Amethyst Tune.vst3" "$STAGE/Library/Audio/Plug-Ins/VST3/"
+          cp -R "dist/Amethyst Tune.component" "$STAGE/Library/Audio/Plug-Ins/Components/"
+
+          # Refresh the Audio Unit cache after installing
+          printf '%s\n' '#!/bin/bash' 'killall -9 AudioComponentRegistrar 2>/dev/null || true' 'exit 0' > pkg/scripts/postinstall
+          chmod +x pkg/scripts/postinstall
+
+          # Always install to /Library (never "relocate" onto another copy found on the Mac)
+          pkgbuild --analyze --root "$STAGE" pkg/components.plist
+          i=0
+          while /usr/libexec/PlistBuddy -c "Print :$i" pkg/components.plist >/dev/null 2>&1; do
+            /usr/libexec/PlistBuddy -c "Set :$i:BundleIsRelocatable false" pkg/components.plist
+            i=$((i+1))
+          done
+
+          pkgbuild --root "$STAGE" --component-plist pkg/components.plist --scripts pkg/scripts \
+                   --identifier com.amethystaudio.amethysttune.plugins --version "$VERSION" \
+                   --install-location / pkg/AmethystTune-plugins.pkg
+
+          productbuild --synthesize --package pkg/AmethystTune-plugins.pkg pkg/distribution.xml
+          # Give the installer window a title
+          sed -i '' 's|<installer-gui-script minSpecVersion="[0-9]*">|&<title>Amethyst Tune</title>|' pkg/distribution.xml
+          productbuild --distribution pkg/distribution.xml --package-path pkg "Amethyst Tune Installer.pkg"
+          echo "Installer contents:"; pkgutil --payload-files pkg/AmethystTune-plugins.pkg | grep -E "(vst3|component)$" || true
+          ls -lh "Amethyst Tune Installer.pkg"
+
       - uses: actions/upload-artifact@v4
         with:
           name: AmethystTune-mac
-          path: AmethystTune-mac.zip
+          path: |
+            AmethystTune-mac.zip
+            Amethyst Tune Installer.pkg
