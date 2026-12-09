@@ -20,6 +20,14 @@ FetchContent_Declare(
 )
 FetchContent_MakeAvailable(JUCE)
 
+# Install into ~/Library/Audio/Plug-Ins after building on macOS. (On Windows the
+# default VST3 folder is in Program Files and needs admin rights, so skip it.)
+if(APPLE)
+    set(AMETHYST_COPY_AFTER_BUILD TRUE)
+else()
+    set(AMETHYST_COPY_AFTER_BUILD FALSE)
+endif()
+
 juce_add_plugin(AmethystTune
     COMPANY_NAME                "Amethyst Audio"
     BUNDLE_ID                   com.amethystaudio.amethysttune
@@ -32,7 +40,7 @@ juce_add_plugin(AmethystTune
     NEEDS_MIDI_OUTPUT           FALSE
     IS_MIDI_EFFECT              FALSE
     EDITOR_WANTS_KEYBOARD_FOCUS FALSE
-    COPY_PLUGIN_AFTER_BUILD     TRUE
+    COPY_PLUGIN_AFTER_BUILD     ${AMETHYST_COPY_AFTER_BUILD}
     VST3_CATEGORIES             Fx "Pitch Shift"
     AU_MAIN_TYPE                kAudioUnitType_Effect
 )
