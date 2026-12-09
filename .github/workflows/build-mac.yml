@@ -11,13 +11,13 @@ concurrency:
 
 jobs:
   build:
-    runs-on: macos-latest
+    runs-on: macos-15-intel   # Intel Macs: shorter queues than Apple Silicon. The plugin is still universal.
     steps:
       - uses: actions/checkout@v4
 
       # 1) Unit tests in a Debug build (includes the "processBlock never allocates" check)
       - name: Configure (Debug, tests)
-        run: cmake -B build-debug -DCMAKE_BUILD_TYPE=Debug -DCMAKE_OSX_ARCHITECTURES=arm64
+        run: cmake -B build-debug -DCMAKE_BUILD_TYPE=Debug -DCMAKE_OSX_ARCHITECTURES="$(uname -m)"
 
       - name: Build tests
         run: cmake --build build-debug --target AmethystTuneTests -j"$(sysctl -n hw.ncpu)"
