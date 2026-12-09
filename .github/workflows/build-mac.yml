@@ -1,0 +1,49 @@
+name: Build + test macOS plugin
+
+on:
+  push:
+  workflow_dispatch:
+
+jobs:
+  build:
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      # 1) Unit tests in a Debug build (includes the "processBlock never allocates" check)
+      - name: Configure (Debug, tests)
+        run: cmake -B build-debug -DCMAKE_BUILD_TYPE=Debug -DCMAKE_OSX_ARCHITECTURES=arm64
+
+      - name: Build tests
+        run: cmake --build build-debug --target AmethystTuneTests -j"$(sysctl -n hw.ncpu)"
+
+      - name: Run tests
+        run: ./build-debug/AmethystTuneTests_artefacts/Debug/AmethystTuneTests
+
+      # 2) Release plugin, universal binary (Apple Silicon + Intel)
+      - name: Configure (Release)
+        run: cmake -B build -DCMAKE_BUILD_TYPE=Release -DCMAKE_OSX_ARCHITECTURES="arm64;x86_64" -DAMETHYST_BUILD_TESTS=OFF
+
+      - name: Build AU + VST3
+        run: cmake --build build --config Release -j"$(sysctl -n hw.ncpu)"
+
+      # 3) Validate the AU (the build already copied it to ~/Library/Audio/Plug-Ins/Components)
+      - name: auval
+        run: |
+          killall -9 AudioComponentRegistrar 2>/dev/null || true
+          auval -a | grep -i amethyst || true
+          auval -strict -v aufx Amtn Amth
+
+      - name: Package
+        run: |
+          mkdir -p dist
+          cp -R "build/AmethystTune_artefacts/Release/VST3/Amethyst Tune.vst3" dist/
+          cp -R "build/AmethystTune_artefacts/Release/AU/Amethyst Tune.component" dist/
+          codesign --force --deep -s - "dist/Amethyst Tune.vst3"
+          codesign --force --deep -s - "dist/Amethyst Tune.component"
+          cd dist && zip -r -y ../AmethystTune-mac.zip .
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: AmethystTune-mac
+          path: AmethystTune-mac.zip
