@@ -120,11 +120,13 @@ public:
 
             // Also with the sidechain silent (vocal fallback path) and mono sidechain data
             buf.clear();
+            long fallbackAllocations = 0;
             {
                 alloccount::Scoped counter;
                 for (int i = 0; i < 300; ++i) p.processBlock (buf, midi);
-                expectEquals ((int) counter.get(), 0, "processBlock allocated memory (fallback path)");
-            }
+                fallbackAllocations = counter.get();
+            } // check after the scope: expectEquals builds Strings (heap) itself
+            expectEquals ((int) fallbackAllocations, 0, "processBlock allocated memory (fallback path)");
         }
 
         {

@@ -19,7 +19,13 @@ int main (int argc, char** argv)
     int failures = 0;
     for (int i = 0; i < runner.getNumResults(); ++i)
         if (auto* r = runner.getResult (i))
+        {
             failures += r->failures;
+            std::printf ("%s  %s / %s  (%d passed, %d failed)\n", r->failures == 0 ? "ok  " : "FAIL",
+                         r->unitTestName.toRawUTF8(), r->subcategoryName.toRawUTF8(), r->passes, r->failures);
+            for (const auto& m : r->messages)
+                std::printf ("        %s\n", m.toRawUTF8());
+        }
 
     std::printf ("\n%s: %d failure(s)\n", failures == 0 ? "ALL TESTS PASSED" : "TESTS FAILED", failures);
     return failures;

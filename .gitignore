@@ -3,3 +3,4 @@ build-debug/
 dist/
 .DS_Store
 *.zip
+build-win/
