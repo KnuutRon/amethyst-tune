@@ -43,6 +43,19 @@ int main (int argc, char** argv)
                          r->unitTestName.toRawUTF8(), r->subcategoryName.toRawUTF8(), r->passes, r->failures);
             for (const auto& m : r->messages)
                 std::printf ("        %s\n", m.toRawUTF8());
+
+            // On GitHub Actions: also as an annotation, so a failure is visible on the
+            // run's page without opening the (sign-in only) log
+            if (r->failures > 0 && juce::SystemStats::getEnvironmentVariable ("GITHUB_ACTIONS", {}) == "true")
+            {
+                auto esc = [] (const juce::String& s)
+                {
+                    return s.replace ("%", "%25").replace ("\r", "%0D").replace ("\n", "%0A");
+                };
+                const auto title = esc (r->unitTestName + " / " + r->subcategoryName).replace (":", "%3A").replace (",", "%2C");
+                for (const auto& m : r->messages)
+                    std::printf ("::error title=%s::%s\n", title.toRawUTF8(), esc (m.trim()).toRawUTF8());
+            }
         }
 
     std::printf ("\n%s: %d failure(s)\n", failures == 0 ? "ALL TESTS PASSED" : "TESTS FAILED", failures);
