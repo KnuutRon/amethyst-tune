@@ -9,7 +9,8 @@ It builds as **AU + VST3** for macOS (Apple Silicon and Intel), so it works in F
   Phrygian Dominant, Hungarian Minor, Double Harmonic, Japanese, Hirajoshi, Whole Tone, Diminished, triads, Root + 5th and more
 - **Retune Speed**: 0 ms is the hard robotic snap; higher values sound more natural
 - **Humanize**: slows correction on held notes so they keep natural movement
-- **Flex**: only corrects notes you're already close to, so slides, scoops and bends stay natural
+- **Flex**: leaves the voice alone while it slides, scoops or bends between notes, so it stays natural.
+  Steady notes are always moved to the key, also notes that are not in the scale
   (0% = always correct, higher = more natural)
 - **Consonant Protect**: S/SH/T/F sounds and breaths skip pitch correction and pass through clean,
   so you don't get the "warbly S" artifact. The light under the note readout shows when it's active.

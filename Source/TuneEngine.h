@@ -18,8 +18,9 @@
     - Correction:      classic "retune speed" model. The correction amount
       (target note - sung pitch) is smoothed with a time constant, so 0 ms gives
       the hard robotic snap, larger values let natural movement through.
-    - Flex:            only corrects notes the singer is already close to, so
-      slides, scoops and expressive bends pass through untouched.
+    - Flex:            leaves the voice alone while it is between notes, so
+      slides, scoops and expressive bends pass through untouched. Steady notes
+      are always moved to the scale, also when they're not in the key.
     - Consonant protection: sibilants (S/SH/T/F), breaths and other aperiodic
       sounds are detected, kept out of the pitch tracker (no "warbly S"), and
       crossfaded to the untouched dry signal.
@@ -100,7 +101,7 @@ public:
         lpState = 0.0f;
         n = 0; detN = 0; decimCount = 0; hopCount = 0;
         curVoiced = false; curPeriod = unvoicedP; histCount = 0;
-        markHead = 0; markCount = 0; haveMark = false; lastMarkVoiced = false; lastMark = 0;
+        markHead = 0; markCount = 0; haveMark = false; lastMarkVoiced = false; lastMark = 0; lastMarkF = 0.0;
         nextSynth = 0.0; lastSynthPos = 0;
         smCorr = 0.0f; lastTarget = -1; heldTime = 0.0f; wasVoiced = false;
         uiDetectedMidi = -1.0f; uiCorrectedMidi = -1.0f; uiTargetNote = -1;
@@ -363,24 +364,34 @@ private:
         {
             haveMark = true;
             lastMark = limit;
+            lastMarkF = (double) limit;
             lastMarkVoiced = false;
             pushMark (limit, P, curVoiced);
             return;
         }
 
-        while ((double) lastMark + P <= (double) limit)
+        // Mark positions are tracked with sub-sample precision (lastMarkF). Grains are
+        // still cut at the nearest whole sample, but each mark is aligned to the exact
+        // position of the previous one. Aligning whole sample to whole sample let the
+        // rounding pile up (e.g. a 135.49-sample period always matched at 135): the
+        // grain content then slipped in phase and the tuned note came out up to ~6
+        // cents off.
+        while (lastMarkF + (double) P <= (double) limit)
         {
-            int64_t c = lastMark + (int64_t) std::lround (P);
+            double cF = lastMarkF + (double) P;
             if (curVoiced)
             {
                 // First voiced mark: snap to the waveform peak. After that, place
                 // each mark where the waveform best matches the previous period.
                 // Peak picking alone flips between similar peaks in a period,
                 // which makes uneven grains -> the rough, "phlegmy" PSOLA sound.
-                c = lastMarkVoiced ? alignToPrevious (lastMark, c, P) : snapToPeak (c, P);
+                cF = lastMarkVoiced ? alignToPrevious (lastMarkF, (int64_t) std::llround (cF), P)
+                                    : (double) snapToPeak ((int64_t) std::llround (cF), P);
             }
+            const int64_t c = (int64_t) std::llround (cF);
             pushMark (c, P, curVoiced);
             lastMark = c;
+            lastMarkF = cF;
             lastMarkVoiced = curVoiced;
         }
     }
@@ -399,17 +410,20 @@ private:
     }
 
     // Normalised cross-correlation of one period around the previous mark with
-    // candidates around 'c' (coarse search on a stride, then refine).
-    int64_t alignToPrevious (int64_t prev, int64_t c, float P) const
+    // candidates around 'c' (coarse search on a stride, then refine to the sample,
+    // then to a fraction of a sample). Returns the new mark's exact position:
+    // prevF + the measured period, so rounding never accumulates.
+    double alignToPrevious (double prevF, int64_t c, float P) const
     {
+        const int64_t prev = (int64_t) std::llround (prevF);
         const int r = std::max (1, (int) (0.2f * P));
         const int halfWin = std::max (4, (int) (0.5f * P));
         const int s = std::max (1, (int) (P / 48.0f));
 
-        auto score = [&] (int64_t cand)
+        auto scoreStride = [&] (int64_t cand, int stride)
         {
             double xy = 0.0, yy = 1.0e-12;
-            for (int j = -halfWin; j <= halfWin; j += s)
+            for (int j = -halfWin; j <= halfWin; j += stride)
             {
                 const float x = monoLP[(size_t) ((prev + j) & kMask)];
                 const float y = monoLP[(size_t) ((cand + j) & kMask)];
@@ -418,6 +432,7 @@ private:
             }
             return xy / std::sqrt (yy);
         };
+        auto score = [&] (int64_t cand) { return scoreStride (cand, s); };
 
         int64_t best = c;
         double bestS = -1.0e300;
@@ -436,7 +451,16 @@ private:
                 if (sc > bestS) { bestS = sc; best = coarse + d; }
             }
         }
-        return best;
+
+        // Sub-sample: parabola through the full-resolution scores around the best lag
+        const double y0 = scoreStride (best - 1, 1), y1 = scoreStride (best, 1), y2 = scoreStride (best + 1, 1);
+        const double den = y0 - 2.0 * y1 + y2;
+        double frac = 0.0;
+        if (den < -1.0e-12) // a real peak
+            frac = std::clamp (0.5 * (y0 - y2) / den, -0.5, 0.5);
+
+        // 'best' was matched against the window at the rounded 'prev'; keep prevF's fraction
+        return prevF + ((double) (best - prev) + frac);
     }
 
     // ---------------------------------------------------------------- correction
@@ -454,15 +478,19 @@ private:
         const float det = 69.0f + 12.0f * std::log2 ((float) (sr / P) / 440.0f);
         const float shifted = det + p.shiftSemis;
         const int scaleIdx = juce_clamp (p.scale, 0, scales::kNumScales - 1);
-        const int target = scales::nearestNote (shifted, p.key, scales::kScales[scaleIdx].mask, lastTarget, 0.15f);
+        // Hysteresis: the target only switches once the pitch is 25 cents past the
+        // midpoint between notes, so it doesn't flicker on held notes
+        const int target = scales::nearestNote (shifted, p.key, scales::kScales[scaleIdx].mask, lastTarget, 0.25f);
 
         if (target != lastTarget) { lastTarget = target; heldTime = 0.0f; }
         else                      { heldTime += (float) dt; }
 
-        const float dev = std::abs ((float) target - shifted);
-
-        // Flex: correction fades out the further the singer is from the target.
-        // flex 0 -> always correct; flex 1 -> only notes already within ~5 cents.
+        // Flex: correction fades out while the voice is between notes (slides, scoops,
+        // bends). "Between notes" is measured from the nearest semitone, NOT from the
+        // scale target: a steady note that isn't in the key is a whole semitone from
+        // its target and must still be moved there, or the key would have no effect.
+        // flex 0 -> always correct; flex 1 -> only notes already within ~5 cents of a semitone.
+        const float dev = std::abs (std::round (shifted) - shifted);
         float flexWeight = 1.0f;
         if (p.flex > 0.001f)
         {
@@ -591,6 +619,7 @@ private:
     int markHead = 0, markCount = 0;
     bool haveMark = false, lastMarkVoiced = false;
     int64_t lastMark = 0;
+    double lastMarkF = 0.0;   // exact (sub-sample) position of the last mark
 
     double nextSynth = 0.0;
     int64_t lastSynthPos = 0;

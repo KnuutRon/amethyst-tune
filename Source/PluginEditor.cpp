@@ -357,8 +357,8 @@ AmethystTuneEditor::AmethystTuneEditor (AmethystTuneProcessor& p)
                          "Chromatic = all 12 notes.");
     retune.setTooltip ("How fast notes are pulled to pitch. 0 ms = instant, robotic snap. Higher = slower, more natural.");
     humanize.setTooltip ("Slows the correction on long held notes so they keep some natural movement. Short notes still snap.");
-    flex.setTooltip ("Only corrects notes you're already close to, so slides, scoops and bends stay natural. "
-                     "0 % = always correct.");
+    flex.setTooltip ("Leaves your voice alone while it slides or bends between notes, so it stays natural. "
+                     "Steady notes are still moved to the key. 0 % = correct everything.");
     protect.setTooltip ("Consonant Protect: S, SH, T and F sounds and breaths skip the tuning, so they don't sound warbly. "
                         "Turns off while Pitch is shifted.");
     amount.setTooltip ("How far notes are moved to the right pitch. 100 % = all the way, 50 % = halfway.");
