@@ -3,6 +3,7 @@
 #include "EditAnalysis.h"
 #include "EditRender.h"
 #include "AllocationCounter.h"
+#include "NoteEditorView.h"
 
 /*
     Note editor: analysis + render on a synthetic sung phrase, then the whole
@@ -196,6 +197,30 @@ public:
             float maxDiff = 0.0f;
             for (size_t i = 0; i < x.size(); ++i) maxDiff = std::max (maxDiff, std::abs (y[i] - x[i]));
             expectEquals (maxDiff, 0.0f);
+        }
+
+        beginTest ("Mute silences a note; deleting a note plays it exactly as recorded");
+        {
+            auto m = notes;
+            m[1].muted = true;
+            const auto y = edit::render (x, fs, track, m);
+            const auto& n1 = notes[1];
+            const int64_t fadeLen = (int64_t) (0.005 * fs);
+            float inside = 0.0f, outside = 0.0f;
+            for (int64_t i = n1.start + fadeLen; i < n1.end - fadeLen; ++i) inside = std::max (inside, std::abs (y[(size_t) i]));
+            for (size_t i = 0; i < x.size(); ++i)
+                if ((int64_t) i < n1.start || (int64_t) i >= n1.end) outside = std::max (outside, std::abs (y[i] - x[i]));
+            expectLessThan (inside, 1.0e-6f, "muted note is silent");
+            expectEquals (outside, 0.0f, "the other notes are untouched");
+
+            // An edited note, then deleted: its audio is the original again
+            auto d = notes;
+            d[1].pitchOffset = 2.0f;
+            d.erase (d.begin() + 1);
+            const auto z = edit::render (x, fs, track, d);
+            float diff = 0.0f;
+            for (int64_t i = n1.start; i < n1.end; ++i) diff = std::max (diff, std::abs (z[(size_t) i] - x[(size_t) i]));
+            expectEquals (diff, 0.0f, "deleted note plays as recorded");
         }
 
         beginTest ("Render: pitch move, formant, drift, vibrato, gain, timing");
@@ -470,6 +495,61 @@ public:
             expect (q.getVocalEditor().isAutoRecord(), "AUTO REC restored");
             expect (q.getVocalEditor().waitUntilIdle (30000));
             p.setPlayHead (nullptr);
+        }
+
+        beginTest ("Drawing a 3-minute take while the song plays stays fast (the UI must not freeze)");
+        {
+            AmethystTuneProcessor p;
+            prepare (p);
+            auto& ve = p.getVocalEditor();
+
+            // ~3 minutes of singing, captured straight into the editor
+            std::vector<float> song;
+            while ((double) song.size() < 180.0 * fs) song.insert (song.end(), x.begin(), x.end());
+            ve.startRecording();
+            for (size_t pos = 0; pos < song.size(); pos += 4096)
+            {
+                const int n = (int) std::min<size_t> (4096, song.size() - pos);
+                ve.captureInput (song.data() + pos, nullptr, n, (int64_t) pos, true, false);
+            }
+            ve.stopRecording();
+            expect (ve.waitUntilIdle (180000), "analysis of the long take finished");
+            expect (ve.getNotes().size() > 200, "a long take has many notes");
+
+            NoteRoll roll (p, ve);
+            roll.setSize (1290, 620);
+            roll.refresh(); // fits the whole take in view, like opening the editor
+
+            // The host is playing in the middle of the take
+            float dummy[1] = { 0.0f };
+            const int64_t mid = (int64_t) (90.0 * fs);
+            ve.renderOutput (dummy, nullptr, 1, mid, true);
+            roll.updatePlayhead();
+
+            juce::Image img (juce::Image::RGB, roll.getWidth(), roll.getHeight(), true);
+            auto timeMs = [&] (std::function<void (juce::Graphics&)> clip)
+            {
+                double best = 1.0e9;
+                for (int i = 0; i < 4; ++i)
+                {
+                    juce::Graphics g (img);
+                    clip (g);
+                    const auto t0 = juce::Time::getMillisecondCounterHiRes();
+                    roll.paintEntireComponent (g, false);
+                    best = std::min (best, juce::Time::getMillisecondCounterHiRes() - t0);
+                }
+                return best;
+            };
+
+            const double full = timeMs ([] (juce::Graphics&) {});
+            const auto strip = roll.getPlayheadRepaintArea();
+            expect (! strip.isEmpty(), "the playhead is on screen");
+            expect (strip.getWidth() < 40, "only a thin strip is redrawn for the playhead");
+            const double playhead = timeMs ([strip] (juce::Graphics& g) { g.reduceClipRegion (strip); });
+            logMessage ("  full redraw " + juce::String (full, 1) + " ms, playhead strip "
+                        + juce::String (playhead, 1) + " ms (Debug build)");
+            expect (full < 25.0, "full redraw of a 3-minute take: " + juce::String (full, 1) + " ms");
+            expect (playhead < 8.0, "playhead redraw: " + juce::String (playhead, 1) + " ms");
         }
     }
 };

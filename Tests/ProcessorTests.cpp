@@ -283,6 +283,68 @@ public:
             expect (rest < 1.0e-4f, "tone should stop after release, peak " + juce::String (rest));
             expectEquals ((int) allocs, 0, "the reference tone must not allocate on the audio thread");
         }
+
+        {
+            beginTest ("Low latency: about 28 ms, still tunes a flat note to pitch, no allocation");
+            AmethystTuneProcessor p;
+            prepare (p);
+            auto set = [&p] (const char* id, float v)
+            {
+                if (auto* prm = p.apvts.getParameter (id)) prm->setValueNotifyingHost (prm->convertTo0to1 (v));
+            };
+            const int normal = p.getLatencySamples();
+            expect (normal > (int) (0.045 * fs), "normal mode is about 50 ms");
+
+            set ("lowLatency", 1.0f);
+            pump (100); // the switch happens on the message thread
+            const int low = p.getLatencySamples();
+            expect (low < (int) (0.030 * fs) && low > (int) (0.020 * fs),
+                    "low-latency mode latency: " + juce::String (1000.0 * low / fs, 1) + " ms");
+
+            // Hard tune, chromatic, no FX: a note 30 cents flat of A4 should come out at 440 Hz
+            set ("scale", 0.0f); set ("retune", 0.0f); set ("humanize", 0.0f); set ("flex", 0.0f);
+            set ("protect", 0.0f); set ("amount", 100.0f); set ("mix", 100.0f);
+            for (auto* id : { "doubler", "drive", "dlyMix", "revMix" }) set (id, 0.0f);
+            pump (20);
+
+            const double fIn = 440.0 * std::pow (2.0, -0.30 / 12.0);
+            juce::AudioBuffer<float> buf (p.getTotalNumInputChannels(), blockSize);
+            juce::MidiBuffer midi;
+            std::vector<float> out;
+            long allocs = 0;
+            double ph = 0.0;
+            for (int b = 0; b < 200; ++b) // ~2.1 s
+            {
+                buf.clear();
+                for (int i = 0; i < blockSize; ++i)
+                {
+                    const float v = 0.3f * (float) std::sin (ph);
+                    ph += 2.0 * juce::MathConstants<double>::pi * fIn / fs;
+                    buf.setSample (0, i, v);
+                    buf.setSample (1, i, v);
+                }
+                {
+                    alloccount::Scoped counter;
+                    p.processBlock (buf, midi);
+                    allocs += counter.get();
+                }
+                if (b >= 100) out.insert (out.end(), buf.getReadPointer (0), buf.getReadPointer (0) + blockSize);
+            }
+            expectEquals ((int) allocs, 0, "low-latency processing must not allocate");
+
+            auto power = [] (const std::vector<float>& x, double f)
+            {
+                const double w = 2.0 * juce::MathConstants<double>::pi * f / fs, c = 2.0 * std::cos (w);
+                double s1 = 0.0, s2 = 0.0;
+                for (float v : x) { const double s0 = v + c * s1 - s2; s2 = s1; s1 = s0; }
+                return s1 * s1 + s2 * s2 - c * s1 * s2;
+            };
+            expect (power (out, 440.0) > 10.0 * power (out, fIn), "output tuned up to 440 Hz in low-latency mode");
+
+            set ("lowLatency", 0.0f);
+            pump (100);
+            expectEquals (p.getLatencySamples(), normal, "back to normal mode");
+        }
     }
 };
 

@@ -27,6 +27,7 @@ namespace edit
         float vibratoCorrection = 0.0f; // 0..1: flatten vibrato / fast wobble
         float formant = 0.0f;         // semitones
         float gainDb = 0.0f;
+        bool muted = false;           // silenced (e.g. a breath), with short fades inside the note
         int64_t timeOffset = 0;       // samples (+ = later)
 
         float targetPitch() const { return center + pitchOffset; }
@@ -45,7 +46,7 @@ namespace edit
             return id == o.id && start == o.start && end == o.end && center == o.center
                 && pitchOffset == o.pitchOffset && driftCorrection == o.driftCorrection
                 && vibratoCorrection == o.vibratoCorrection && formant == o.formant
-                && gainDb == o.gainDb && timeOffset == o.timeOffset;
+                && gainDb == o.gainDb && muted == o.muted && timeOffset == o.timeOffset;
         }
         bool operator!= (const Note& o) const { return ! (*this == o); }
     };

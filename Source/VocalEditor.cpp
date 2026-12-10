@@ -378,6 +378,7 @@ juce::ValueTree VocalEditor::saveState() const
         c.setProperty ("vibrato", n.vibratoCorrection, nullptr);
         c.setProperty ("formant", n.formant, nullptr);
         c.setProperty ("gain", n.gainDb, nullptr);
+        if (n.muted) c.setProperty ("mute", true, nullptr);
         c.setProperty ("time", (juce::int64) n.timeOffset, nullptr);
         vt.appendChild (c, nullptr);
     }
@@ -405,6 +406,7 @@ void VocalEditor::restoreState (const juce::ValueTree& vt, const void* flacData,
         n.vibratoCorrection = (float) c.getProperty ("vibrato", 0.0);
         n.formant = (float) c.getProperty ("formant", 0.0);
         n.gainDb = (float) c.getProperty ("gain", 0.0);
+        n.muted = (bool) c.getProperty ("mute", false);
         n.timeOffset = (int64_t) (juce::int64) c.getProperty ("time", 0);
         if (n.end > n.start) saved.push_back (n);
     }

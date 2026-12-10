@@ -136,6 +136,33 @@ bool NoteRoll::isSelected (int id) const
     return std::binary_search (selection.begin(), selection.end(), id);
 }
 
+// Called ~30x a second. While the song plays only the playhead moves, so only
+// the strips where it was and where it is now are redrawn - a full redraw of a
+// long take every frame would starve the host's UI thread.
+void NoteRoll::updatePlayhead()
+{
+    float x = -1.0f;
+    if (ve.getStatus() == VocalEditor::Status::ready && ve.isHostPlaying())
+    {
+        const float px = xOfSample ((double) ve.getPlayheadTakeSample());
+        if (px >= (float) kKeysW && px <= (float) getWidth())
+            x = std::round (px);
+    }
+    if (x == playheadX)
+        return;
+    const auto old = getPlayheadRepaintArea();
+    playheadX = x;
+    if (! old.isEmpty()) repaint (old);
+    const auto now = getPlayheadRepaintArea();
+    if (! now.isEmpty()) repaint (now);
+}
+
+Rectangle<int> NoteRoll::getPlayheadRepaintArea() const
+{
+    if (playheadX < 0.0f) return {};
+    return { (int) playheadX - 7, 0, 15, getHeight() }; // line + the triangle on top
+}
+
 void NoteRoll::refresh()
 {
     curves = ve.getCurves();
@@ -332,13 +359,17 @@ void NoteRoll::paintNotes (Graphics& g, Rectangle<float> roll)
 {
     if (! ve.hasTake()) return;
     const auto track = ve.getTrack();
+    const auto area = g.getClipBounds().toFloat().getIntersection (roll); // only what is being redrawn
 
     for (const auto& n : ve.getNotes())
     {
         const auto r = noteRect (n, false);
-        if (r.getRight() < roll.getX() || r.getX() > roll.getRight()) continue;
-        const bool sel = isSelected (n.id);
         const bool moved = std::abs (n.pitchOffset) > 0.001f || n.timeOffset != 0;
+        const auto extent = moved ? r.getUnion (noteRect (n, true)) : r; // incl. the ghost
+        if (extent.getRight() < area.getX() - 6.0f || extent.getX() > area.getRight() + 6.0f
+            || extent.getBottom() < area.getY() - 6.0f || extent.getY() > area.getBottom() + 6.0f)
+            continue;
+        const bool sel = isSelected (n.id);
 
         // Ghost at the original position
         if (moved)
@@ -355,6 +386,15 @@ void NoteRoll::paintNotes (Graphics& g, Rectangle<float> roll)
             g.drawLine (o.getCentreX(), o.getCentreY(), r.getCentreX(), r.getCentreY(), 1.0f);
         }
 
+        if (r.getWidth() < 8.0f)
+        {
+            // Zoomed far out: a plain bar (gradient, outline and badges wouldn't be visible anyway,
+            // and drawing them for hundreds of notes makes every redraw slow)
+            g.setColour ((sel ? theme::pink : theme::accent).withAlpha (n.muted ? 0.3f : 0.9f));
+            g.fillRect (r);
+            continue;
+        }
+
         // Bar shaded by loudness (a blob, thicker where the note is louder)
         ColourGradient grad (sel ? theme::pink : theme::accent, r.getX(), r.getY(),
                              sel ? theme::accent : theme::accentDeep, r.getX(), r.getBottom(), false);
@@ -362,6 +402,14 @@ void NoteRoll::paintNotes (Graphics& g, Rectangle<float> roll)
         g.setOpacity (sel ? 0.95f : 0.78f);
         g.fillRoundedRectangle (r, 4.0f);
         g.setOpacity (1.0f);
+        if (n.muted)
+        {
+            // Muted: dimmed, with a line through it
+            g.setColour (theme::bg0.withAlpha (0.6f));
+            g.fillRoundedRectangle (r, 4.0f);
+            g.setColour (theme::textDim);
+            g.drawLine (r.getX() + 3.0f, r.getCentreY(), r.getRight() - 3.0f, r.getCentreY(), 1.5f);
+        }
 
         if (track != nullptr && r.getWidth() > 6.0f)
         {
@@ -419,18 +467,27 @@ void NoteRoll::paintCurves (Graphics& g, Rectangle<float> roll)
     const auto track = ve.getTrack();
     if (track == nullptr || track->numFrames() == 0) return;
 
-    const double s0 = sampleAtX (roll.getX()) - track->hop, s1 = sampleAtX (roll.getRight()) + track->hop;
-    const int f0 = jmax (0, (int) (s0 / track->hop)), f1 = jmin (track->numFrames() - 1, (int) (s1 / track->hop) + 1);
+    // Only the part being redrawn (e.g. the thin playhead strip), and at most
+    // about one point per pixel: the cost no longer grows with the take length.
+    const auto area = g.getClipBounds().toFloat().getIntersection (roll).expanded (4.0f, 0.0f);
+    if (area.isEmpty()) return;
+    const double hop = (double) track->hop;
+    const double s0 = sampleAtX (area.getX()) - hop, s1 = sampleAtX (area.getRight()) + hop;
+    const int f0 = jmax (0, (int) (s0 / hop)), f1 = jmin (track->numFrames() - 1, (int) (s1 / hop) + 1);
 
     // Original detected pitch (dim)
     Path orig;
     bool penDown = false;
+    float lastX = 0.0f;
     for (int f = f0; f <= f1; ++f)
     {
         if (! track->voiced[(size_t) f]) { penDown = false; continue; }
-        const float x = xOfSample ((double) f * track->hop), y = yOfMidi (track->midi[(size_t) f]);
+        const float x = xOfSample ((double) f * hop);
+        if (penDown && x - lastX < 1.0f) continue;
+        const float y = yOfMidi (track->midi[(size_t) f]);
         if (! penDown) { orig.startNewSubPath (x, y); penDown = true; }
         else orig.lineTo (x, y);
+        lastX = x;
     }
     g.setColour (theme::textDim.withAlpha (0.55f));
     g.strokePath (orig, PathStrokeType (1.1f));
@@ -440,17 +497,22 @@ void NoteRoll::paintCurves (Graphics& g, Rectangle<float> roll)
     Path out;
     for (const auto& n : ve.getNotes())
     {
-        const int fa = track->frameOf (n.start), fb = track->frameOf (n.end - 1);
-        if (fb < f0 - 400 || fa > f1 + 400) continue;
+        // Frames of this note that land inside the redrawn area (notes can be moved in time)
+        const double shift = (double) n.timeOffset;
+        const int fa = jmax (track->frameOf (n.start), (int) ((s0 - shift) / hop));
+        const int fb = jmin (track->frameOf (n.end - 1), (int) ((s1 - shift) / hop) + 1, track->numFrames() - 1);
+        if (fa > fb) continue;
         penDown = false;
-        for (int f = fa; f <= fb; ++f)
+        for (int f = jmax (0, fa); f <= fb; ++f)
         {
             if (! track->voiced[(size_t) f]) { penDown = false; continue; }
+            const float x = xOfSample ((double) f * hop + shift);
+            if (penDown && x - lastX < 1.0f && f != fb) continue;
             const float corr = hasCurves ? curves.correction[(size_t) f] : 0.0f;
-            const float x = xOfSample ((double) f * track->hop + (double) n.timeOffset);
             const float y = yOfMidi (track->midi[(size_t) f] + corr);
             if (! penDown) { out.startNewSubPath (x, y); penDown = true; }
             else out.lineTo (x, y);
+            lastX = x;
         }
     }
     g.setColour (theme::accentHi.withAlpha (0.25f));
@@ -463,18 +525,15 @@ void NoteRoll::paintOverlay (Graphics& g, Rectangle<float> roll)
 {
     const auto st = ve.getStatus();
 
-    // Playhead
-    if (st == VocalEditor::Status::ready && ve.isHostPlaying())
+    // Playhead (at the position updatePlayhead() last asked to be redrawn)
+    if (playheadX >= 0.0f)
     {
-        const float x = xOfSample ((double) ve.getPlayheadTakeSample());
-        if (x >= roll.getX() && x <= roll.getRight())
-        {
-            g.setColour (theme::pink);
-            g.drawLine (x, 0.0f, x, (float) getHeight(), 1.5f);
-            Path tri;
-            tri.addTriangle (x - 5.0f, 0.0f, x + 5.0f, 0.0f, x, 7.0f);
-            g.fillPath (tri);
-        }
+        const float x = playheadX;
+        g.setColour (theme::pink);
+        g.drawLine (x, 0.0f, x, (float) getHeight(), 1.5f);
+        Path tri;
+        tri.addTriangle (x - 5.0f, 0.0f, x + 5.0f, 0.0f, x, 7.0f);
+        g.fillPath (tri);
     }
 
     // While dragging pitch: target note + cents next to the first selected note
@@ -834,6 +893,11 @@ NoteEditorComponent::NoteEditorComponent (AmethystTuneProcessor& p)
     fields[fVibrato].setTooltip ("Straighten vibrato / fast wobble inside the note");
     splitBtn.onClick = [this] { splitSelected(); };
     splitBtn.setTooltip ("Split the selected notes in the middle (or double-click a note to split it there)");
+    muteBtn.onClick = [this] { toggleMuteSelected(); };
+    muteBtn.setTooltip ("Silence the selected notes, e.g. a breath (click again to un-mute)");
+    deleteBtn.onClick = [this] { deleteSelected(); };
+    deleteBtn.setTooltip ("Remove the selected notes (Delete). That part then plays exactly as recorded, "
+                          "with no tuning or edits");
     mergeBtn.onClick = [this] { mergeSelected(); };
     mergeBtn.setTooltip ("Merge the selected neighbouring notes into one (M). The merged note keeps the first note's pitch");
     resetBtn.onClick = [this]
@@ -842,12 +906,13 @@ NoteEditorComponent::NoteEditorComponent (AmethystTuneProcessor& p)
         {
             n.pitchOffset = n.driftCorrection = n.vibratoCorrection = n.formant = n.gainDb = 0.0f;
             n.timeOffset = 0;
+            n.muted = false;
         }, "Reset notes");
     };
 
     for (Component* c : std::initializer_list<Component*> {
              &recBtn, &autoRecBtn, &editBtn, &undoBtn, &redoBtn, &snapBtn, &correctBtn, &clearBtn,
-             &zoomInBtn, &zoomOutBtn, &fitBtn, &splitBtn, &mergeBtn, &resetBtn, &roll })
+             &zoomInBtn, &zoomOutBtn, &fitBtn, &splitBtn, &mergeBtn, &muteBtn, &deleteBtn, &resetBtn, &roll })
         addAndMakeVisible (c);
 
     roll.onSelectionChanged = [this] { updateInspector(); };
@@ -905,6 +970,29 @@ void NoteEditorComponent::splitSelected()
     if (any) ve.applyEdit (std::move (v), "Split note");
 }
 
+void NoteEditorComponent::deleteSelected()
+{
+    const auto sel = roll.getSelection();
+    if (sel.empty() || ! ve.hasTake()) return;
+    auto v = ve.getNotes();
+    const auto before = v.size();
+    v.erase (std::remove_if (v.begin(), v.end(), [&] (const edit::Note& n)
+             { return std::find (sel.begin(), sel.end(), n.id) != sel.end(); }), v.end());
+    if (v.size() == before) return;
+    roll.setSelection ({});
+    ve.applyEdit (std::move (v), sel.size() == 1 ? "Delete note" : "Delete notes");
+}
+
+void NoteEditorComponent::toggleMuteSelected()
+{
+    if (roll.getSelection().empty()) return;
+    bool allMuted = true;
+    for (const auto& n : ve.getNotes())
+        if (roll.isSelected (n.id) && ! n.muted) { allMuted = false; break; }
+    const bool mute = ! allMuted;
+    editSelected ([mute] (edit::Note& n) { n.muted = mute; }, mute ? "Mute notes" : "Unmute notes");
+}
+
 void NoteEditorComponent::mergeSelected()
 {
     const auto track = ve.getTrack();
@@ -951,11 +1039,16 @@ void NoteEditorComponent::timerCallback()
 {
     updateButtons();
     const auto st = ve.getStatus();
-    if (st != VocalEditor::Status::ready || ve.isHostPlaying() || ve.isRenderPending())
+    if (st != VocalEditor::Status::ready)
     {
-        roll.repaint();
+        roll.repaint(); // recording / analysing progress overlay
         repaint (statusArea);
     }
+    else if (ve.isHostPlaying() || ve.isRenderPending())
+    {
+        repaint (statusArea);
+    }
+    roll.updatePlayhead(); // while playing, only the playhead strip is redrawn
 }
 
 String NoteEditorComponent::statusText() const
@@ -1005,6 +1098,14 @@ void NoteEditorComponent::updateInspector()
     for (auto& s : fields) s.setEnabled (on);
     splitBtn.setEnabled (on);
     mergeBtn.setEnabled (on && roll.getSelection().size() >= 2);
+    muteBtn.setEnabled (on);
+    deleteBtn.setEnabled (on);
+    {
+        bool allMuted = on;
+        for (const auto& n : ve.getNotes())
+            if (roll.isSelected (n.id) && ! n.muted) { allMuted = false; break; }
+        muteBtn.setButtonText (allMuted ? "UNMUTE" : "MUTE");
+    }
     resetBtn.setEnabled (on);
     if (! on) { repaint (inspectorArea); return; }
 
@@ -1039,7 +1140,8 @@ bool NoteEditorComponent::keyPressed (const KeyPress& k)
     if (! mods.isAnyModifierKeyDown() && (code == 'S' || code == 's')) { snapBtn.triggerClick(); return true; }
     if (! mods.isAnyModifierKeyDown() && (code == 'M' || code == 'm')) { mergeSelected(); return true; }
     if (code == KeyPress::escapeKey) { roll.setSelection ({}); return true; }
-    if (code == KeyPress::backspaceKey || code == KeyPress::deleteKey) { resetBtn.triggerClick(); return true; }
+    if (code == KeyPress::backspaceKey || code == KeyPress::deleteKey) { deleteSelected(); return true; }
+    if (! mods.isAnyModifierKeyDown() && (code == 'R' || code == 'r')) { resetBtn.triggerClick(); return true; }
 
     if (code == KeyPress::upKey || code == KeyPress::downKey)
     {
@@ -1163,6 +1265,10 @@ void NoteEditorComponent::resized()
     splitBtn.setBounds (ins.removeFromRight (70).withTrimmedTop (16));
     ins.removeFromRight (6);
     mergeBtn.setBounds (ins.removeFromRight (74).withTrimmedTop (16));
+    ins.removeFromRight (6);
+    muteBtn.setBounds (ins.removeFromRight (78).withTrimmedTop (16));
+    ins.removeFromRight (6);
+    deleteBtn.setBounds (ins.removeFromRight (74).withTrimmedTop (16));
     ins.removeFromRight (16);
     const int w = ins.getWidth() / kNumFields;
     for (auto& s : fields)

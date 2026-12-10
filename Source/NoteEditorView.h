@@ -19,7 +19,8 @@
     Alt + wheel or the +/- buttons above the keys zoom pitch (row height).
     Click (and drag along) the piano keys to hear a reference tone.
     Keys: arrows nudge, Cmd+Z / Shift+Cmd+Z undo/redo, Cmd+A, S = snap,
-    M = merge, Backspace = reset selected notes, Esc = deselect.
+    M = merge, Delete/Backspace = delete notes, R = reset selected notes,
+    Esc = deselect.
 */
 class NoteRoll : public juce::Component
 {
@@ -34,6 +35,8 @@ public:
     bool isSelected (int id) const;
 
     void refresh();      // the note list / take changed
+    void updatePlayhead(); // follows the host: redraws only the thin strip around the playhead
+    juce::Rectangle<int> getPlayheadRepaintArea() const;
     void fitToTake();
     void zoomTime (float factor, float anchorX);
     void zoomPitch (float factor);
@@ -83,6 +86,7 @@ private:
     enum class Drag { none, pending, pitch, time, rubber, keys };
     Drag drag = Drag::none;
     int pressedKey = -1;      // piano key currently held (for the highlight)
+    float playheadX = -1.0f;  // where the playhead is drawn (-1 = hidden)
     juce::Point<float> downPos;
     std::vector<edit::Note> dragStartNotes;
     std::vector<int> rubberBase;
@@ -112,6 +116,8 @@ private:
     void editSelected (const std::function<void (edit::Note&)>& fn, const juce::String& name);
     void splitSelected();
     void mergeSelected();
+    void deleteSelected();      // notes go away: that audio plays as recorded (no tuning, no edits)
+    void toggleMuteSelected();  // silence the selected notes (or un-silence if all are muted)
     void confirm (const juce::String& title, const juce::String& message, const juce::String& okText,
                   std::function<void()> onOk);
     int currentKey() const;
@@ -129,7 +135,8 @@ private:
 
     enum Field { fPitch, fDrift, fVibrato, fFormant, fGain, fTime, kNumFields };
     juce::Slider fields[kNumFields];
-    juce::TextButton splitBtn { "SPLIT" }, mergeBtn { "MERGE" }, resetBtn { "RESET" };
+    juce::TextButton splitBtn { "SPLIT" }, mergeBtn { "MERGE" }, muteBtn { "MUTE" }, deleteBtn { "DELETE" },
+                     resetBtn { "RESET" };
     bool inspectorDragging = false;
 
     juce::Rectangle<int> toolbarArea, inspectorArea, statusArea, correctArea;

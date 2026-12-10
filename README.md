@@ -18,10 +18,12 @@ It builds as **AU + VST3** for macOS (Apple Silicon and Intel), so it works in F
   - **AUTO** (default) keeps detecting and updates the key on its own. **MANUAL** keeps your own key.
     Changing Key or Scale by hand switches to Manual automatically, so detection never overrides you.
   - **RE-DETECT** forgets what it heard and starts over.
-  - The panel shows the detected key, confidence %, status (Listening... / Detected / Manual), the
+  - In Auto the panel shows the detected key, confidence %, status (Listening... / Detected), the
     runner-up key ("alt", often the relative major/minor; click it to use that key) and a light showing whether the sidechain has signal.
+    In Manual it shows your own Key + Scale, plus a "beat:" button with the key it hears in the beat (click to use it).
     With no beat on the sidechain it analyses the vocal instead ("VOCAL IN").
   - The detected key and mode are saved with your project.
+- **Hover help**: hover over any knob, its name or a box in the main window to see what it does
 - **Amount, Formant, Pitch (±12 st), Mix, Output**. With Pitch at 0, Mix scales the correction (no gurgly
   dry/wet phasing); with Pitch shifted it layers the shifted voice over the dry one
 - **Safety guard**: bad input (NaN/Inf) is cleaned, and if the output ever runs away the plugin mutes,
@@ -29,6 +31,8 @@ It builds as **AU + VST3** for macOS (Apple Silicon and Intel), so it works in F
 - **Vocal FX**: Doubler, Drive (saturation), tempo-synced ping-pong Delay, Reverb
 - Live pitch graph (input vs. tuned) and a note/cents readout
 - **Note editor** (EDIT NOTES button): record the vocal once, then fix it note by note in a piano roll (see below)
+- **LOW LATENCY** button: cuts the latency from ~50 ms to ~28 ms for recording through the plugin live.
+  The pitch tracker then goes down to 80 Hz instead of 70 Hz (very deep voices may track less reliably)
 
 ## Presets
 Natural Polish · Travis Scott Style · Lil Uzi Vert Style · Playboi Carti Style (Baby) · Future Style ·
@@ -100,10 +104,11 @@ any special host support.
 | Drift / Vibrato | Inspector: flatten slow pitch drift, straighten vibrato (0-100 %) per note |
 | Split | Double-click a note where you want the cut, or **SPLIT** (cuts selected notes in the middle) |
 | Merge | Select neighbouring notes, then **MERGE** or **M**. The merged note keeps the first note's pitch |
+| Mute / Delete | **MUTE** silences the selected notes (click again to unmute). **DELETE**, Delete or Backspace removes the note box, so that part plays exactly as recorded |
 | Timing | Drag a note left/right, the left/right arrows, or the Timing field |
 | Formant / Gain | Inspector, per note |
 | Undo / Redo | **UNDO**/**REDO**, Cmd+Z / Shift+Cmd+Z. A whole drag is one step |
-| Select | Click, Shift-click, drag a box, Cmd+A. Esc deselects, Backspace resets the selected notes |
+| Select | Click, Shift-click, drag a box, Cmd+A. Esc deselects, **R** or **RESET** resets the selected notes |
 | Navigate | Wheel scrolls pitch, Shift+wheel scrolls time, Cmd/Ctrl+wheel zooms time, Alt+wheel or the **+ / -** buttons above the keys zoom pitch (taller rows), **FIT** |
 
 - Edits are rendered offline at full quality (PSOLA pitch/formant). Unedited parts stay bit-identical to
@@ -120,5 +125,5 @@ any special host support.
 1. **Options → Manage plugins → Find more plugins**, then mark **WRPD Tune** as a favorite.
 2. Put it on your vocal mixer track as an effect.
 3. Set **Key** and **Scale** to match your beat, then pick a preset.
-4. Use a mono or stereo vocal. The plugin reports ~50 ms latency, and FL compensates for it automatically.
-   For recording through it live, keep FL's buffer low. You'll still hear a small delay because of the analysis.
+4. Use a mono or stereo vocal. The plugin reports ~50 ms latency (~28 ms with LOW LATENCY), and FL compensates for it automatically.
+   For recording through it live, keep FL's buffer low. Turn on **LOW LATENCY** to make the delay smaller.

@@ -129,10 +129,6 @@ namespace edit
                 if (db != 0.0f) g[(size_t) i] *= std::pow (10.0f, db / 20.0f);
             }
 
-        bool anyMove = false;
-        for (const auto& nt : notes) if (nt.timeOffset != 0) { anyMove = true; break; }
-        if (! anyMove) return g;
-
         const int64_t fade = std::max<int64_t> (16, (int64_t) (0.005 * sr));
         auto fadeShape = [fade] (int64_t i, int64_t len)
         {
@@ -140,6 +136,22 @@ namespace edit
             const float out = std::min (1.0f, (float) (len - 1 - i) / (float) fade);
             return std::max (0.0f, std::min (in, out));
         };
+
+        // Muted notes: silence, with 5 ms fades inside the note so neighbours are untouched
+        for (const auto& nt : notes)
+        {
+            if (! nt.muted) continue;
+            const int64_t len = nt.length();
+            for (int64_t i = 0; i < len; ++i)
+            {
+                const int64_t s = nt.start + i;
+                if (s >= 0 && s < n) g[(size_t) s] *= 1.0f - fadeShape (i, len);
+            }
+        }
+
+        bool anyMove = false;
+        for (const auto& nt : notes) if (nt.timeOffset != 0) { anyMove = true; break; }
+        if (! anyMove) return g;
 
         // Duck the source and destination regions of every moved note
         std::vector<float> keep ((size_t) n, 1.0f);

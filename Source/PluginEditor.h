@@ -37,12 +37,13 @@ public:
     juce::Font getTextButtonFont (juce::TextButton&, int buttonHeight) override;
 };
 
-class Knob : public juce::Component
+class Knob : public juce::Component, public juce::SettableTooltipClient
 {
 public:
     Knob (juce::AudioProcessorValueTreeState&, const juce::String& paramId, const juce::String& title,
           bool bipolar = false);
     void resized() override;
+    void setTooltip (const juce::String& text) override; // also on the knob and its value
     void paint (juce::Graphics&) override;
 
 private:
@@ -51,11 +52,12 @@ private:
     std::unique_ptr<juce::AudioProcessorValueTreeState::SliderAttachment> attachment;
 };
 
-class ChoiceBox : public juce::Component
+class ChoiceBox : public juce::Component, public juce::SettableTooltipClient
 {
 public:
     ChoiceBox (juce::AudioProcessorValueTreeState&, const juce::String& paramId, const juce::String& title);
     void resized() override;
+    void setTooltip (const juce::String& text) override { SettableTooltipClient::setTooltip (text); box.setTooltip (text); }
     void paint (juce::Graphics&) override;
     juce::ComboBox box;
 
@@ -100,6 +102,8 @@ private:
     juce::ComboBox presetBox;
     juce::TextButton prevBtn { "<" }, nextBtn { ">" };
     juce::TextButton editNotesBtn { "EDIT NOTES" };
+    juce::TextButton lowLatBtn { "LOW LATENCY" };
+    std::unique_ptr<juce::AudioProcessorValueTreeState::ButtonAttachment> lowLatAttachment;
     std::unique_ptr<NoteEditorWindow> noteWindow; // after lnf: destroyed first
 
     ChoiceBox keyBox, scaleBox;
@@ -122,6 +126,8 @@ private:
 
     // Auto key panel state (polled from the processor at 30 Hz)
     int akLocked = -1, akAlt = -1;
+    int altTarget = -1;
+    bool altForAuto = true;   // key the small button under the key name applies (alt in Auto, the beat's key in Manual)
     float akConfidence = 0.0f;
     bool akListening = true, akAutoMode = true, akScSignal = false, akScActive = false;
     int akPulse = 0;

@@ -170,6 +170,15 @@ Knob::Knob (AudioProcessorValueTreeState& apvts, const String& paramId, const St
     attachment = std::make_unique<AudioProcessorValueTreeState::SliderAttachment> (apvts, paramId, slider);
 }
 
+void Knob::setTooltip (const String& text)
+{
+    SettableTooltipClient::setTooltip (text);   // the name above the knob
+    slider.setTooltip (text);                   // the knob itself
+    for (auto* c : slider.getChildren())        // the value under it
+        if (auto* t = dynamic_cast<SettableTooltipClient*> (c))
+            t->setTooltip (text);
+}
+
 void Knob::resized()
 {
     slider.setBounds (getLocalBounds().withTrimmedTop (18));
@@ -338,6 +347,35 @@ AmethystTuneEditor::AmethystTuneEditor (AmethystTuneProcessor& p)
         proc.loadPreset ((proc.getCurrentProgram() + 1) % presets::kNumPresets);
     };
 
+    // Hover help for every control in the main window
+    presetBox.setTooltip ("Presets set the tuning and the effects. Your Key and Scale stay as they are.");
+    prevBtn.setTooltip ("Previous preset");
+    nextBtn.setTooltip ("Next preset");
+    keyBox.setTooltip ("The key of your beat. Sung notes are pulled to the notes of this key's scale. "
+                       "Changing it by hand switches Auto Key to Manual.");
+    scaleBox.setTooltip ("Which notes of the key are allowed. Every sung note is pulled to the nearest allowed one. "
+                         "Chromatic = all 12 notes.");
+    retune.setTooltip ("How fast notes are pulled to pitch. 0 ms = instant, robotic snap. Higher = slower, more natural.");
+    humanize.setTooltip ("Slows the correction on long held notes so they keep some natural movement. Short notes still snap.");
+    flex.setTooltip ("Only corrects notes you're already close to, so slides, scoops and bends stay natural. "
+                     "0 % = always correct.");
+    protect.setTooltip ("Consonant Protect: S, SH, T and F sounds and breaths skip the tuning, so they don't sound warbly. "
+                        "Turns off while Pitch is shifted.");
+    amount.setTooltip ("How far notes are moved to the right pitch. 100 % = all the way, 50 % = halfway.");
+    formant.setTooltip ("Makes the voice sound deeper (-) or thinner (+) without changing the notes.");
+    shift.setTooltip ("Moves the whole voice up or down in semitones, for adlibs and effect voices. 0 = off.");
+    mix.setTooltip ("With Pitch at 0: how much of the correction is used. "
+                    "With Pitch shifted: how loud the shifted voice is on top of your own voice.");
+    output.setTooltip ("Final volume, after all the effects.");
+    doubler.setTooltip ("Adds two short, slightly wobbling copies of the voice, left and right, "
+                        "for a wider double-tracked sound.");
+    drive.setTooltip ("Saturation: adds warmth and grit. Higher = more distorted.");
+    dlyMix.setTooltip ("How loud the echo is. The echo bounces between left and right.");
+    dlyFb.setTooltip ("How many times the echo repeats. Higher = longer echo tail.");
+    syncBox.setTooltip ("Echo time, in step with the song's tempo.");
+    revMix.setTooltip ("How much room sound (reverb) is added.");
+    revSize.setTooltip ("How big the room sounds. Bigger = longer reverb tail.");
+
     autoBtn.setTooltip ("Detect the key from the beat (sidechain) and set Key + Scale automatically");
     manualBtn.setTooltip ("Keep your own Key + Scale (detection keeps running, but is not applied)");
     redetectBtn.setTooltip ("Forget what was heard and detect the key again from scratch");
@@ -346,9 +384,7 @@ AmethystTuneEditor::AmethystTuneEditor (AmethystTuneProcessor& p)
     autoBtn.onClick     = [this] { proc.setKeyMode (AmethystTuneProcessor::keyModeAuto); };
     manualBtn.onClick   = [this] { proc.setKeyMode (AmethystTuneProcessor::keyModeManual); };
     redetectBtn.onClick = [this] { proc.requestRedetect(); };
-    altBtn.setTooltip ("Detection's second choice. Click to use this key instead (switches to Manual). "
-                       "Most mix-ups are between relative major/minor keys, which share the same notes.");
-    altBtn.onClick = [this] { if (akAlt >= 0) proc.useKey (akAlt); };
+    altBtn.onClick = [this] { if (altTarget >= 0) proc.useKey (altTarget); };
     addChildComponent (altBtn);
 
     editNotesBtn.setTooltip ("Open the note editor: record the vocal, then edit pitch, timing and more note by note");
@@ -361,8 +397,14 @@ AmethystTuneEditor::AmethystTuneEditor (AmethystTuneProcessor& p)
         noteWindow->toFront (true);
     };
 
+    lowLatBtn.setClickingTogglesState (true);
+    lowLatBtn.setTooltip ("Low latency: about 28 ms instead of 50 ms, for singing through the plugin while you record. "
+                          "Notes below about 80 Hz (E2) aren't corrected, and big Formant drops can sound rougher. "
+                          "Switching briefly interrupts the sound - set it before you record.");
+    lowLatAttachment = std::make_unique<juce::AudioProcessorValueTreeState::ButtonAttachment> (proc.apvts, "lowLatency", lowLatBtn);
+
     for (Component* c : std::initializer_list<Component*> {
-             &presetBox, &prevBtn, &nextBtn, &editNotesBtn, &keyBox, &scaleBox, &autoBtn, &manualBtn, &redetectBtn, &display,
+             &presetBox, &prevBtn, &nextBtn, &editNotesBtn, &lowLatBtn, &keyBox, &scaleBox, &autoBtn, &manualBtn, &redetectBtn, &display,
              &retune, &humanize, &flex, &protect, &amount, &formant, &shift, &mix,
              &doubler, &drive, &dlyMix, &dlyFb, &syncBox, &revMix, &revSize, &output })
         addAndMakeVisible (c);
@@ -408,9 +450,27 @@ void AmethystTuneEditor::timerCallback()
         akScSignal = proc.sidechainHasSignal.load();
         akScActive = proc.analysingSidechain.load();
         ++akPulse;
-        altBtn.setVisible (akAlt >= 0 && akAlt != akLocked);
-        if (akAlt >= 0)
-            altBtn.setButtonText ("alt: " + String (scales::kKeyNames[akAlt % 12]) + (akAlt >= 12 ? " minor" : " major"));
+        // Auto: the runner-up key. Manual: what the beat sounds like, unless it's what the user picked.
+        const int userKey = (int) proc.apvts.getRawParameterValue ("key")->load();
+        const int userScale = (int) proc.apvts.getRawParameterValue ("scale")->load();
+        const int userAsKey = userScale == 1 ? userKey : userScale == 2 ? userKey + 12 : -1; // Major / Minor
+        const int target = akAutoMode ? (akAlt != akLocked ? akAlt : -1)
+                                      : (akLocked != userAsKey ? akLocked : -1);
+        if (target != altTarget || akAutoMode != altForAuto)
+        {
+            altTarget = target;
+            altForAuto = akAutoMode;
+            if (target >= 0)
+            {
+                const String name = String (scales::kKeyNames[target % 12]) + (target >= 12 ? " minor" : " major");
+                altBtn.setButtonText ((akAutoMode ? "alt: " : "beat: ") + name);
+                altBtn.setTooltip (akAutoMode
+                    ? "Detection's second choice. Click to use this key instead (switches to Manual). "
+                      "Most mix-ups are between relative major/minor keys, which share the same notes."
+                    : "The key the plugin hears in the beat. Click to use it instead of your own choice.");
+            }
+        }
+        altBtn.setVisible (altTarget >= 0);
         autoBtn.setToggleState (akAutoMode, dontSendNotification);
         manualBtn.setToggleState (! akAutoMode, dontSendNotification);
         repaint (autoKeyArea);
@@ -462,11 +522,25 @@ void AmethystTuneEditor::paintAutoKeyPanel (Graphics& g)
     // Detected key + confidence
     auto keyRow = inner.removeFromTop (30.0f);
     const bool hasKey = akLocked >= 0;
-    g.setColour (hasKey ? (akAutoMode ? theme::accentHi : theme::text) : theme::textDim);
-    g.setFont (Font (FontOptions (21.0f, Font::bold)));
-    g.drawText (hasKey ? keyName (akLocked) : String ("--"), keyRow.removeFromLeft (150.0f), Justification::centredLeft);
 
-    if (hasKey)
+    if (! akAutoMode)
+    {
+        // Manual: the key + scale the user picked (detection is the small "beat:" button below)
+        const int key = jlimit (0, 11, (int) proc.apvts.getRawParameterValue ("key")->load());
+        const int sc = jlimit (0, scales::kNumScales - 1, (int) proc.apvts.getRawParameterValue ("scale")->load());
+        g.setColour (theme::text);
+        g.setFont (Font (FontOptions (21.0f, Font::bold)));
+        g.drawFittedText (String (scales::kKeyNames[key]) + " " + scales::kScales[sc].name, keyRow.toNearestInt(),
+                          Justification::centredLeft, 1, 0.6f);
+    }
+    else
+    {
+        g.setColour (hasKey ? theme::accentHi : theme::textDim);
+        g.setFont (Font (FontOptions (21.0f, Font::bold)));
+        g.drawText (hasKey ? keyName (akLocked) : String ("--"), keyRow.removeFromLeft (150.0f), Justification::centredLeft);
+    }
+
+    if (hasKey && akAutoMode)
     {
         g.setColour (theme::text);
         g.setFont (Font (FontOptions (15.0f, Font::bold)));
@@ -640,6 +714,8 @@ void AmethystTuneEditor::resized()
         prevBtn.setBounds (h.removeFromRight (32));
         h.removeFromRight (78);            // "PRESET" label
         editNotesBtn.setBounds (h.removeFromRight (118));
+        h.removeFromRight (8);
+        lowLatBtn.setBounds (h.removeFromRight (128));
     }
 
     area.removeFromTop (12);

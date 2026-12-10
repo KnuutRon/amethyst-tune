@@ -78,6 +78,9 @@ juce::AudioProcessorValueTreeState::ParameterLayout AmethystTuneProcessor::creat
         juce::NormalisableRange<float> (0.0f, 100.0f, 0.1f), 10.0f, fmt (" %", 0)));
     layout.add (std::make_unique<APF> (juce::ParameterID { "revSize", 1 }, "Room Size",
         juce::NormalisableRange<float> (0.0f, 100.0f, 0.1f), 40.0f, fmt (" %", 0)));
+    // Not automatable: switching re-prepares the engine and changes the reported latency
+    layout.add (std::make_unique<juce::AudioParameterBool> (juce::ParameterID { "lowLatency", 1 }, "Low Latency", false,
+        juce::AudioParameterBoolAttributes().withAutomatable (false)));
     layout.add (std::make_unique<APF> (juce::ParameterID { "output", 1 }, "Output",
         juce::NormalisableRange<float> (-24.0f, 12.0f, 0.1f), 0.0f, fmtSigned (" dB", 1)));
 
@@ -95,6 +98,8 @@ AmethystTuneProcessor::AmethystTuneProcessor()
     apvts.addParameterListener ("key", this);
     apvts.addParameterListener ("scale", this);
     apvts.addParameterListener ("keyMode", this);
+    apvts.addParameterListener ("lowLatency", this);
+    pLowLatency = apvts.getRawParameterValue ("lowLatency");
 
     // Analysis thread -> message thread
     juce::WeakReference<AmethystTuneProcessor> weakThis (this);
@@ -135,6 +140,7 @@ AmethystTuneProcessor::~AmethystTuneProcessor()
     apvts.removeParameterListener ("key", this);
     apvts.removeParameterListener ("scale", this);
     apvts.removeParameterListener ("keyMode", this);
+    apvts.removeParameterListener ("lowLatency", this);
 }
 
 bool AmethystTuneProcessor::isBusesLayoutSupported (const BusesLayout& layouts) const
@@ -160,7 +166,9 @@ void AmethystTuneProcessor::prepareToPlay (double sampleRate, int samplesPerBloc
     currentSampleRate = sampleRate;
     sidechainSilentSeconds = 1.0e9;
     autoKey.prepare (sampleRate);
+    engine.setLowLatency (pLowLatency->load() > 0.5f);
     engine.prepare (sampleRate);
+    prepared = true;
     fx.prepare (sampleRate);
     notePreview.prepare (sampleRate);
     monoScratch.setSize (1, juce::jmax (512, samplesPerBlock));
@@ -434,6 +442,14 @@ void AmethystTuneProcessor::requestRedetect()
 // Can be called from any thread (UI, host automation, audio thread)
 void AmethystTuneProcessor::parameterChanged (const juce::String& id, float newValue)
 {
+    if (id == "lowLatency")
+    {
+        // Also when a project is loaded: re-prepare on the message thread
+        pendingLatencyMode = true;
+        triggerAsyncUpdate();
+        return;
+    }
+
     if (restoringState.load() || applyingAutoKey.load())
         return;
 
@@ -458,6 +474,32 @@ void AmethystTuneProcessor::handleAsyncUpdate()
 
     if (pendingApplyLocked.exchange (false))
         applyDetectedKey (autoKey.lockedKey.load());
+
+    if (pendingLatencyMode.exchange (false))
+        applyLatencyMode();
+}
+
+// Message thread. Switches the tuning engine between normal (~50 ms) and
+// low-latency (~28 ms) mode: audio is paused for the moment it takes to
+// re-prepare, then the host is told the new latency.
+void AmethystTuneProcessor::applyLatencyMode()
+{
+    const bool low = pLowLatency->load() > 0.5f;
+    if (low == engine.isLowLatency())
+        return;
+
+    if (! prepared)
+    {
+        engine.setLowLatency (low); // prepareToPlay() will set it up
+        return;
+    }
+
+    suspendProcessing (true); // waits for a block in progress
+    engine.setLowLatency (low);
+    engine.prepare (currentSampleRate);
+    vocalEdit.prepare (currentSampleRate, engine.getLatencySamples());
+    suspendProcessing (false);
+    setLatencySamples (engine.getLatencySamples());
 }
 
 /*

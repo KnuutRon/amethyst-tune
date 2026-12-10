@@ -47,19 +47,31 @@ public:
     std::atomic<int>   uiTargetNote { -1 };
     std::atomic<float> uiProtect { 0.0f };
 
+    /*  Low-latency mode (call before prepare()): about 28 ms instead of ~50 ms.
+        The lowest tracked pitch goes from 70 Hz up to 80 Hz, so every period
+        and the look-ahead built from it get shorter:
+          D (analysis look-ahead) 2.0 x longest period -> 1.25 x. Marks are only
+            placed up to (now - period), so a grain never reads past 'now'.
+          G (grain room)          1.5 x longest period -> 1.0 x. Grains that would
+            be longer (formant shifted down) are clamped, which can sound rougher.
+    */
+    void setLowLatency (bool shouldBeLow) { lowLatency = shouldBeLow; }
+    bool isLowLatency() const             { return lowLatency; }
+
     void prepare (double sampleRate)
     {
         sr = sampleRate;
         decim = std::max (1, (int) std::lround (sr / 11025.0));
         detRate = sr / decim;
 
+        const double minHz = lowLatency ? kMinHzLowLatency : kMinHz;
         Pmin = (float) (sr / kMaxHz);
-        Pmax = (float) (sr / kMinHz);
+        Pmax = (float) (sr / minHz);
         unvoicedP = (float) (sr / 180.0);
-        D = (int) std::ceil (2.0f * Pmax) + 16;
-        G = (int) std::ceil (1.5f * Pmax) + 4;
+        D = (int) std::ceil ((lowLatency ? 1.25f : 2.0f) * Pmax) + 16;
+        G = (int) std::ceil ((lowLatency ? 1.0f : 1.5f) * Pmax) + 4;
 
-        tauMax = (int) std::ceil (detRate / kMinHz) + 2;
+        tauMax = (int) std::ceil (detRate / minHz) + 2;
         tauMin = std::max (2, (int) std::floor (detRate / kMaxHz));
         frame.assign ((size_t) (kW + tauMax + 2), 0.0f);
         yin.assign ((size_t) (tauMax + 2), 0.0f);
@@ -191,6 +203,8 @@ public:
 
 private:
     static constexpr double kMinHz = 70.0;
+    static constexpr double kMinHzLowLatency = 80.0;
+    bool lowLatency = false;
     static constexpr double kMaxHz = 1000.0;
     static constexpr int kRing = 32768, kMask = kRing - 1;
     static constexpr int kDetRing = 2048, kDetMask = kDetRing - 1;

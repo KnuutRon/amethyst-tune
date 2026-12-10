@@ -70,6 +70,7 @@ private:
     void parameterChanged (const juce::String& parameterID, float newValue) override;
     void handleAsyncUpdate() override;
     void applyDetectedKey (int key);       // message thread
+    void applyLatencyMode();               // message thread: normal / low-latency engine
     void setParamWithGesture (const juce::String& id, float denormalisedValue);
 
     TuneEngine engine;
@@ -83,7 +84,9 @@ private:
     double sidechainSilentSeconds = 1.0e9;
 
     std::atomic<bool> applyingAutoKey { false }, restoringState { false };
-    std::atomic<bool> pendingSwitchToManual { false }, pendingApplyLocked { false };
+    std::atomic<bool> pendingSwitchToManual { false }, pendingApplyLocked { false }, pendingLatencyMode { false };
+    std::atomic<bool> prepared { false };  // prepareToPlay() has run at least once
+    std::atomic<float>* pLowLatency = nullptr;
 
     std::atomic<float>* pKey = nullptr;
     std::atomic<float>* pScale = nullptr;
