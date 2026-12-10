@@ -1,6 +1,6 @@
-# Amethyst Tune
+# WRPD Tune
 
-A real-time vocal pitch-correction (auto-tune) plugin with a dark purple UI and rap/trap vocal presets.
+A real-time vocal pitch-correction plugin with a dark purple UI and rap/trap vocal presets.
 It builds as **AU + VST3** for macOS (Apple Silicon and Intel), so it works in FL Studio for Mac.
 
 ## Features
@@ -55,21 +55,21 @@ starting points. They aren't official settings and aren't affiliated with any ar
 
 ### Or build in the cloud (no Mac setup)
 Push this folder to a GitHub repo. The workflow in `.github/workflows/build-mac.yml` builds the plugin.
-Download `AmethystTune-mac.zip` from the run's **Artifacts**, unzip it, and copy:
-- `Amethyst Tune.vst3` to `~/Library/Audio/Plug-Ins/VST3/`
-- `Amethyst Tune.component` to `~/Library/Audio/Plug-Ins/Components/`
+Download `WRPD-Tune-mac.zip` from the run's **Artifacts**, unzip it, and copy:
+- `WRPD Tune.vst3` to `~/Library/Audio/Plug-Ins/VST3/`
+- `WRPD Tune.component` to `~/Library/Audio/Plug-Ins/Components/`
 
 macOS quarantines downloaded plugins. Run this once in Terminal after copying:
 ```bash
-xattr -dr com.apple.quarantine ~/Library/Audio/Plug-Ins/VST3/"Amethyst Tune.vst3" ~/Library/Audio/Plug-Ins/Components/"Amethyst Tune.component"
+xattr -dr com.apple.quarantine ~/Library/Audio/Plug-Ins/VST3/"WRPD Tune.vst3" ~/Library/Audio/Plug-Ins/Components/"WRPD Tune.component"
 ```
 
 ## Route the beat to the sidechain in FL Studio (for Auto Key)
-1. Put the vocal on its own mixer track (for example Insert 1) with Amethyst Tune on it, and the beat on
+1. Put the vocal on its own mixer track (for example Insert 1) with WRPD Tune on it, and the beat on
    another mixer track (for example Insert 2).
 2. Select the **beat** track in the mixer. On the **vocal** track, right-click the routing arrow at the bottom
    and choose **Sidechain to this track**. The beat still plays to the Master as normal.
-3. Open Amethyst Tune and click the plugin wrapper's **gear icon**, then the **Processing** tab. Under
+3. Open WRPD Tune and click the plugin wrapper's **gear icon**, then the **Processing** tab. Under
    **Connections**, the plugin's **Sidechain** input (inputs 3-4) is listed. Set its input port to the beat
    track (Insert 2).
 4. Press play. The SIDECHAIN light in the Auto Key panel turns on, and after about one loop the key is set.
@@ -82,8 +82,10 @@ A separate, resizable window for careful note-by-note editing, in the plugin's o
 It works by **recording** the vocal once (capture/transfer), so it works in FL Studio on Mac without
 any special host support.
 
-1. Put Amethyst Tune on the vocal mixer track and click **EDIT NOTES**.
+1. Put WRPD Tune on the vocal mixer track and click **EDIT NOTES**.
 2. Press **REC**, then play the song in FL from just before the vocal starts. Let the part play through.
+   Or turn on **AUTO REC**: every time you record in FL (Record + Play), the take is recorded here too,
+   lines up with FL's new clip, and is finished when you stop FL. Each new recording replaces the take.
 3. Press **STOP**. The take is analysed (a few seconds) and the notes appear as purple bars, with the
    sung pitch drawn as a dim line and the edited pitch as a bright line.
 4. Edit, with **EDIT ON** lit. When you play the song, the plugin plays the edited vocal in place of the
@@ -91,16 +93,18 @@ any special host support.
 
 | Tool | How |
 |------|-----|
-| Move pitch | Drag a note up/down (snaps to semitones, hold **Alt** for fine), or the arrow keys |
+| Move pitch | Drag a note up/down (snaps to semitones; hold **Alt** for free, 4x slower movement), or the arrow keys. A label shows the target note and cents while dragging |
+| Hear a note | Click a piano key on the left (or drag along the keys) to hear a reference tone |
 | Snap to scale | **SNAP TO SCALE** or **S** - uses Key + Scale (including Auto Key). Selected notes, or all |
 | Correct All | Pitch % (how far notes move to the scale) + Drift %, then **CORRECT ALL** |
 | Drift / Vibrato | Inspector: flatten slow pitch drift, straighten vibrato (0-100 %) per note |
 | Split | Double-click a note where you want the cut, or **SPLIT** (cuts selected notes in the middle) |
+| Merge | Select neighbouring notes, then **MERGE** or **M**. The merged note keeps the first note's pitch |
 | Timing | Drag a note left/right, the left/right arrows, or the Timing field |
 | Formant / Gain | Inspector, per note |
 | Undo / Redo | **UNDO**/**REDO**, Cmd+Z / Shift+Cmd+Z. A whole drag is one step |
 | Select | Click, Shift-click, drag a box, Cmd+A. Esc deselects, Backspace resets the selected notes |
-| Navigate | Wheel scrolls pitch, Shift+wheel scrolls time, Cmd+wheel zooms time, Alt+wheel zooms pitch, **FIT** |
+| Navigate | Wheel scrolls pitch, Shift+wheel scrolls time, Cmd/Ctrl+wheel zooms time, Alt+wheel or the **+ / -** buttons above the keys zoom pitch (taller rows), **FIT** |
 
 - Edits are rendered offline at full quality (PSOLA pitch/formant). Unedited parts stay bit-identical to
   what you sang.
@@ -113,7 +117,7 @@ any special host support.
 - The playhead and recording need the host transport (FL Studio), not the standalone app.
 
 ## Use it in FL Studio
-1. **Options → Manage plugins → Find more plugins**, then mark **Amethyst Tune** as a favorite.
+1. **Options → Manage plugins → Find more plugins**, then mark **WRPD Tune** as a favorite.
 2. Put it on your vocal mixer track as an effect.
 3. Set **Key** and **Scale** to match your beat, then pick a preset.
 4. Use a mono or stereo vocal. The plugin reports ~50 ms latency, and FL compensates for it automatically.

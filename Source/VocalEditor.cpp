@@ -61,10 +61,12 @@ struct VocalEditor::SnapshotAction : public juce::UndoableAction
 VocalEditor::VocalEditor() : juce::Thread ("Amethyst note editor")
 {
     startThread (juce::Thread::Priority::low);
+    startTimerHz (20); // AUTO REC housekeeping
 }
 
 VocalEditor::~VocalEditor()
 {
+    stopTimer();
     signalThreadShouldExit();
     notify();
     stopThread (5000);
@@ -87,7 +89,9 @@ bool VocalEditor::sampleRateMismatch() const
 // ============================================================== recording
 void VocalEditor::startRecording()
 {
+    autoArmed = false; // a manual take uses its own fresh buffer
     if (recording.load()) return;
+    autoSession = false;
     const double sr = hostSampleRate.load() > 0.0 ? hostSampleRate.load() : 48000.0;
 
     std::vector<float> fresh ((size_t) (sr * kMaxTakeSeconds), 0.0f); // allocate here, not on the audio thread
@@ -107,6 +111,8 @@ void VocalEditor::stopRecording()
 {
     if (! recording.exchange (false))
         return;
+    autoSession = false;
+    autoStartPending = false;
 
     std::vector<float> taken;
     int64_t origin = -1, len = 0;
@@ -161,6 +167,9 @@ void VocalEditor::stopRecording()
 void VocalEditor::clearTake()
 {
     recording = false;
+    autoArmed = false;     // the capture buffer is freed below; the timer re-arms if AUTO REC is on
+    autoSession = false;
+    autoStartPending = false;
     {
         std::vector<float> old;
         const juce::SpinLock::ScopedLockType sl (captureLock);
@@ -200,6 +209,63 @@ void VocalEditor::setActive (bool shouldBeActive)
 {
     active = shouldBeActive && status.load() == Status::ready;
     sendChangeMessage();
+}
+
+// ============================================================== AUTO REC
+void VocalEditor::setAutoRecord (bool shouldAutoRecord)
+{
+    if (autoRec.exchange (shouldAutoRecord) == shouldAutoRecord)
+        return;
+
+    if (shouldAutoRecord)
+    {
+        if (! recording.load()) armAutoRecord();
+    }
+    else if (autoArmed.exchange (false) && ! recording.load())
+    {
+        // Free the waiting buffer. (A take the host already started still finishes normally.)
+        std::vector<float> old;
+        const juce::SpinLock::ScopedLockType sl (captureLock);
+        if (! recording.load()) capture.swap (old);
+    }
+    sendChangeMessage();
+}
+
+void VocalEditor::armAutoRecord()
+{
+    const double sr = hostSampleRate.load() > 0.0 ? hostSampleRate.load() : 48000.0;
+    std::vector<float> fresh ((size_t) (sr * kMaxTakeSeconds), 0.0f); // allocate here, not on the audio thread
+    {
+        const juce::SpinLock::ScopedLockType sl (captureLock);
+        if (recording.load()) return; // a take started meanwhile
+        capture.swap (fresh);
+        captureOrigin = -1;
+        capturedLength = 0;
+    }
+    autoArmed.store (true, std::memory_order_release);
+}
+
+void VocalEditor::timerCallback()
+{
+    // The audio thread started a take: switch the UI state over
+    if (autoStartPending.exchange (false) && recording.load())
+    {
+        active = false;
+        status = Status::recording;
+        sendChangeMessage();
+    }
+
+    // The host stopped recording (or stopped calling us): finish the take
+    if (autoSession.load() && recording.load())
+    {
+        const auto sinceLastBlock = juce::Time::getMillisecondCounter() - lastCaptureCallMs.load();
+        if (! hostRecordingNow.load() || sinceLastBlock > 1000)
+            stopRecording();
+    }
+
+    // Keep a buffer ready for the next host recording
+    if (autoRec.load() && ! recording.load() && ! autoArmed.load())
+        armAutoRecord();
 }
 
 int64_t VocalEditor::getPlayheadTakeSample() const
@@ -293,6 +359,7 @@ juce::ValueTree VocalEditor::saveState() const
 {
     juce::ValueTree vt ("VocalEdit");
     vt.setProperty ("active", active.load(), nullptr);
+    vt.setProperty ("autoRec", autoRec.load(), nullptr);
     if (flacBlob.getSize() == 0)
         return vt;
 
@@ -320,6 +387,7 @@ juce::ValueTree VocalEditor::saveState() const
 void VocalEditor::restoreState (const juce::ValueTree& vt, const void* flacData, size_t flacSize)
 {
     clearTake();
+    setAutoRecord (vt.isValid() && (bool) vt.getProperty ("autoRec", false));
     if (! vt.isValid() || flacData == nullptr || flacSize == 0)
         return;
 
@@ -554,9 +622,30 @@ bool VocalEditor::waitUntilIdle (int timeoutMs)
 }
 
 // ============================================================== audio thread
-void VocalEditor::captureInput (const float* a, const float* b, int n, int64_t hostPos, bool playing) noexcept
+void VocalEditor::captureInput (const float* a, const float* b, int n, int64_t hostPos, bool playing,
+                                bool hostRecording) noexcept
 {
-    if (! recording.load (std::memory_order_acquire) || ! playing || a == nullptr)
+    hostRecordingNow.store (hostRecording && playing, std::memory_order_relaxed);
+    lastCaptureCallMs.store (juce::Time::getMillisecondCounter(), std::memory_order_relaxed);
+
+    if (! recording.load (std::memory_order_acquire))
+    {
+        // AUTO REC: the host just started recording -> capture from this block on
+        // (the buffer was allocated in advance on the message thread)
+        if (! (hostRecording && playing && autoRec.load (std::memory_order_relaxed)
+               && autoArmed.load (std::memory_order_acquire)))
+            return;
+        autoArmed.store (false, std::memory_order_relaxed);
+        autoSession.store (true, std::memory_order_relaxed);
+        autoStartPending.store (true, std::memory_order_relaxed);
+        recording.store (true, std::memory_order_release);
+    }
+    else if (autoSession.load (std::memory_order_relaxed) && ! hostRecording)
+    {
+        return; // the host stopped recording; the timer finishes the take
+    }
+
+    if (! playing || a == nullptr)
         return;
     const juce::SpinLock::ScopedTryLockType tl (captureLock);
     if (! tl.isLocked())

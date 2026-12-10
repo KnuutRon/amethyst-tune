@@ -35,6 +35,30 @@ NoteRoll::NoteRoll (AmethystTuneProcessor& p, VocalEditor& v) : proc (p), ve (v)
 {
     setWantsKeyboardFocus (true);
     setOpaque (true);
+
+    // Pitch zoom (row height): bigger rows make precise moves easier
+    rowsInBtn.setTooltip ("Taller rows: zoom pitch in (or Alt + mouse wheel)");
+    rowsOutBtn.setTooltip ("Shorter rows: zoom pitch out (or Alt + mouse wheel)");
+    rowsInBtn.onClick  = [this] { zoomPitch (1.25f); };
+    rowsOutBtn.onClick = [this] { zoomPitch (1.0f / 1.25f); };
+    for (auto* b : { &rowsInBtn, &rowsOutBtn })
+    {
+        b->setWantsKeyboardFocus (false);
+        addAndMakeVisible (b);
+    }
+}
+
+void NoteRoll::resized()
+{
+    // Corner above the piano keys
+    rowsOutBtn.setBounds (2, 2, kKeysW / 2 - 3, kRulerH - 4);
+    rowsInBtn.setBounds (kKeysW / 2 + 1, 2, kKeysW / 2 - 3, kRulerH - 4);
+    clampView();
+}
+
+NoteRoll::~NoteRoll()
+{
+    proc.getNotePreview().noteOff(); // never leave a reference tone hanging
 }
 
 double NoteRoll::sr() const
@@ -56,6 +80,26 @@ double NoteRoll::sampleAtX (float x) const
 float NoteRoll::yOfMidi (float m) const
 {
     return (float) kRulerH + (topMidi - m) * rowH;
+}
+
+int NoteRoll::keyAt (Point<float> p) const
+{
+    // Row m covers pitches [m - 0.5, m + 0.5). Right of the black keys the strip
+    // shows the white keys, which reach halfway into the neighbouring black rows.
+    const float mf = topMidi - (p.y - (float) kRulerH) / rowH;
+    int m = (int) std::lround (mf);
+    if (isBlackKey (m) && p.x >= (float) kBlackKeyW)
+        m = mf > (float) m ? m + 1 : m - 1;
+    return jlimit (0, 127, m);
+}
+
+void NoteRoll::pressKey (int midi)
+{
+    if (midi == pressedKey) return;
+    pressedKey = midi;
+    if (midi >= 0) proc.getNotePreview().noteOn (midi);
+    else           proc.getNotePreview().noteOff();
+    repaint (0, 0, kKeysW, getHeight());
 }
 
 Rectangle<float> NoteRoll::noteRect (const edit::Note& n, bool original) const
@@ -129,7 +173,7 @@ void NoteRoll::fitToTake()
 
 void NoteRoll::clampView()
 {
-    rowH = jlimit (6.0f, 40.0f, rowH);
+    rowH = jlimit (kMinRowH, kMaxRowH, rowH);
     pxPerSec = jlimit (8.0, 3000.0, pxPerSec);
     const float rows = (float) (getHeight() - kRulerH) / rowH;
     topMidi = jlimit (24.0f + rows, 108.0f, topMidi);
@@ -243,22 +287,41 @@ void NoteRoll::paintKeys (Graphics& g)
         g.reduceClipRegion (strip.toNearestInt());
         g.setColour (Colour (0xffd9d2ee));
         g.fillRect (strip);
-        const int hi = (int) std::ceil (topMidi) + 1;
-        const int lo = (int) std::floor (topMidi - strip.getHeight() / rowH) - 1;
+        const int hi = (int) std::ceil (topMidi) + 2;
+        const int lo = (int) std::floor (topMidi - strip.getHeight() / rowH) - 2;
+
+        // White keys, like a real keyboard: each one reaches halfway into the
+        // black keys next to it (E-F and B-C meet at the row edge)
         for (int m = lo; m <= hi; ++m)
         {
-            const float y0 = yOfMidi ((float) m + 0.5f);
-            const bool black = isBlackKey (m);
-            g.setColour (black ? Colour (0xff100b1c) : Colour (0xffd9d2ee));
-            g.fillRect (0.0f, y0, (float) kKeysW - (black ? 14.0f : 0.0f), rowH);
+            if (isBlackKey (m)) continue;
+            const float top = isBlackKey (m + 1) ? yOfMidi ((float) m + 1.0f) : yOfMidi ((float) m + 0.5f);
+            const float bottom = isBlackKey (m - 1) ? yOfMidi ((float) m - 1.0f) : yOfMidi ((float) m - 0.5f);
+            if (m == pressedKey)
+            {
+                g.setColour (theme::accent);
+                g.fillRect (0.0f, top, (float) kKeysW, bottom - top);
+            }
             g.setColour (Colour (0xff3a3150));
-            g.drawHorizontalLine ((int) std::round (y0 + rowH), 0.0f, (float) kKeysW);
+            g.drawHorizontalLine ((int) std::round (bottom), 0.0f, (float) kKeysW);
             if (((m % 12) + 12) % 12 == 0 && rowH >= 9.0f)
             {
-                g.setColour (theme::accentDeep);
+                g.setColour (m == pressedKey ? theme::text : theme::accentDeep);
                 g.setFont (uiFont (jmin (11.0f, rowH - 1.0f), true));
-                g.drawText (noteName (m), Rectangle<float> (2.0f, y0, (float) kKeysW - 6.0f, rowH), Justification::centredRight);
+                g.drawText (noteName (m), Rectangle<float> (2.0f, yOfMidi ((float) m + 0.5f), (float) kKeysW - 6.0f, rowH),
+                            Justification::centredRight);
             }
+        }
+
+        // Black keys on top, from the left edge
+        for (int m = lo; m <= hi; ++m)
+        {
+            if (! isBlackKey (m)) continue;
+            const auto r = Rectangle<float> (0.0f, yOfMidi ((float) m + 0.5f), (float) kBlackKeyW, rowH).reduced (0.0f, 0.5f);
+            g.setColour (m == pressedKey ? theme::accent : Colour (0xff100b1c));
+            g.fillRect (r);
+            g.setColour (Colour (0xff3a3150));
+            g.drawRect (r, 1.0f);
         }
     }
     g.setColour (theme::border);
@@ -414,6 +477,34 @@ void NoteRoll::paintOverlay (Graphics& g, Rectangle<float> roll)
         }
     }
 
+    // While dragging pitch: target note + cents next to the first selected note
+    if (drag == Drag::pitch && st == VocalEditor::Status::ready)
+    {
+        for (const auto& n : ve.getNotes())
+        {
+            if (! isSelected (n.id)) continue;
+            const float target = n.targetPitch();
+            const int nearest = (int) std::lround (target);
+            const int cents = (int) std::lround ((target - (float) nearest) * 100.0f);
+            String label = noteName (nearest);
+            if (cents != 0) label << (cents > 0 ? "  +" : "  ") << cents << " c";
+
+            const auto r = noteRect (n, false);
+            const float w = GlyphArrangement::getStringWidth (uiFont (12.0f, true), label) + 16.0f;
+            auto box = Rectangle<float> (r.getX(), r.getY() - 24.0f, w, 20.0f);
+            if (box.getY() < roll.getY()) box.setY (r.getBottom() + 4.0f);
+            box.setX (jlimit (roll.getX() + 2.0f, jmax (roll.getX() + 2.0f, roll.getRight() - w - 2.0f), box.getX()));
+            g.setColour (theme::bg0.withAlpha (0.92f));
+            g.fillRoundedRectangle (box, 5.0f);
+            g.setColour (theme::pink);
+            g.drawRoundedRectangle (box, 5.0f, 1.0f);
+            g.setColour (theme::text);
+            g.setFont (uiFont (12.0f, true));
+            g.drawText (label, box, Justification::centred);
+            break;
+        }
+    }
+
     if (st == VocalEditor::Status::ready) return;
 
     auto box = roll.withSizeKeepingCentre (jmin (520.0f, roll.getWidth() - 40.0f), 150.0f);
@@ -424,11 +515,23 @@ void NoteRoll::paintOverlay (Graphics& g, Rectangle<float> roll)
     auto inner = box.reduced (22.0f, 18.0f);
 
     String title, body;
-    if (st == VocalEditor::Status::empty)
+    if (st == VocalEditor::Status::empty && ve.isAutoRecord())
+    {
+        title = "AUTO REC is waiting";
+        body = "Start recording in FL Studio (Record + Play). The take is captured automatically "
+               "and the notes appear here when you stop FL.\nOr press REC to record by hand.";
+    }
+    else if (st == VocalEditor::Status::empty)
     {
         title = "No take yet";
-        body = "1. Press REC\n2. Play your song in FL Studio (the vocal clip under this plugin)\n"
+        body = "1. Press REC (or turn on AUTO REC and record in FL Studio)\n"
+               "2. Play your song in FL Studio (the vocal clip under this plugin)\n"
                "3. Press STOP - the notes appear here, ready to edit";
+    }
+    else if (st == VocalEditor::Status::recording && ve.isAutoSession())
+    {
+        title = "Recording with FL Studio...";
+        body = "The take follows FL's recording. Stop FL when you're done - the notes appear here.";
     }
     else if (st == VocalEditor::Status::recording)
     {
@@ -462,6 +565,15 @@ void NoteRoll::paintOverlay (Graphics& g, Rectangle<float> roll)
 void NoteRoll::mouseDown (const MouseEvent& e)
 {
     grabKeyboardFocus();
+
+    // Piano keys: play a reference tone (works with or without a take)
+    if (e.position.x < (float) kKeysW && e.position.y >= (float) kRulerH)
+    {
+        drag = Drag::keys;
+        pressKey (keyAt (e.position));
+        return;
+    }
+
     if (! ve.hasTake() || e.position.x < (float) kKeysW || e.position.y < (float) kRulerH)
         return;
 
@@ -496,6 +608,13 @@ void NoteRoll::mouseDown (const MouseEvent& e)
 
 void NoteRoll::mouseDrag (const MouseEvent& e)
 {
+    if (drag == Drag::keys)
+    {
+        // Slide along the keys to play other notes
+        pressKey (keyAt ({ jlimit (0.0f, (float) kKeysW - 1.0f, e.position.x), jmax ((float) kRulerH, e.position.y) }));
+        return;
+    }
+
     if (drag == Drag::rubber)
     {
         rubber = Rectangle<float> (downPos, e.position);
@@ -519,19 +638,21 @@ void NoteRoll::mouseDrag (const MouseEvent& e)
 
     auto v = dragStartNotes;
     const int64_t len = ve.getTakeLength();
+    const bool fine = e.mods.isAltDown();
+    const float speed = fine ? 0.25f : 1.0f; // Alt: free (no snapping) and 4x slower, for precise moves
     for (auto& n : v)
     {
         if (! isSelected (n.id)) continue;
         if (drag == Drag::pitch)
         {
-            const float semis = -d.y / rowH;
+            const float semis = -d.y / rowH * speed;
             float target = n.targetPitch() + semis;
-            if (! e.mods.isAltDown()) target = std::round (target); // snap to semitones
+            if (! fine) target = std::round (target); // snap to semitones
             n.pitchOffset = jlimit (-24.0f, 24.0f, target - n.center);
         }
         else if (drag == Drag::time)
         {
-            int64_t off = n.timeOffset + (int64_t) std::llround ((double) d.x / pxPerSec * sr());
+            int64_t off = n.timeOffset + (int64_t) std::llround ((double) d.x * speed / pxPerSec * sr());
             off = std::clamp<int64_t> (off, -n.start, len - n.end); // stay inside the take
             n.timeOffset = off;
         }
@@ -544,11 +665,13 @@ void NoteRoll::mouseUp (const MouseEvent&)
     if (drag == Drag::pitch) ve.endLiveEdit ("Move pitch");
     else if (drag == Drag::time) ve.endLiveEdit ("Move timing");
     else if (drag == Drag::rubber) repaint();
+    else if (drag == Drag::keys) pressKey (-1);
     drag = Drag::none;
 }
 
 void NoteRoll::mouseDoubleClick (const MouseEvent& e)
 {
+    if (e.position.x < (float) kKeysW) return; // fast clicks on the keys aren't splits
     const int id = hitNote (e.position);
     const auto track = ve.getTrack();
     if (id < 0 || track == nullptr) return;
@@ -569,7 +692,9 @@ void NoteRoll::mouseDoubleClick (const MouseEvent& e)
 
 void NoteRoll::mouseMove (const MouseEvent& e)
 {
-    setMouseCursor (hitNote (e.position) >= 0 ? MouseCursor::DraggingHandCursor : MouseCursor::NormalCursor);
+    const bool onKeys = e.position.x < (float) kKeysW && e.position.y >= (float) kRulerH;
+    setMouseCursor (onKeys ? MouseCursor::PointingHandCursor
+                           : hitNote (e.position) >= 0 ? MouseCursor::DraggingHandCursor : MouseCursor::NormalCursor);
 }
 
 void NoteRoll::mouseWheelMove (const MouseEvent& e, const MouseWheelDetails& w)
@@ -609,6 +734,11 @@ NoteEditorComponent::NoteEditorComponent (AmethystTuneProcessor& p)
             ve.startRecording();
     };
     recBtn.setTooltip ("Record the vocal while FL Studio plays, then STOP to get the notes");
+
+    autoRecBtn.setClickingTogglesState (false);
+    autoRecBtn.onClick = [this] { ve.setAutoRecord (! ve.isAutoRecord()); };
+    autoRecBtn.setTooltip ("On: every time you record in FL Studio, the take is recorded here too and lines up "
+                           "with FL's clip. Each new recording replaces the current take and its edits.");
 
     editBtn.setClickingTogglesState (false);
     editBtn.onClick = [this] { ve.setActive (! ve.isActive()); };
@@ -704,6 +834,8 @@ NoteEditorComponent::NoteEditorComponent (AmethystTuneProcessor& p)
     fields[fVibrato].setTooltip ("Straighten vibrato / fast wobble inside the note");
     splitBtn.onClick = [this] { splitSelected(); };
     splitBtn.setTooltip ("Split the selected notes in the middle (or double-click a note to split it there)");
+    mergeBtn.onClick = [this] { mergeSelected(); };
+    mergeBtn.setTooltip ("Merge the selected neighbouring notes into one (M). The merged note keeps the first note's pitch");
     resetBtn.onClick = [this]
     {
         editSelected ([] (edit::Note& n)
@@ -714,8 +846,8 @@ NoteEditorComponent::NoteEditorComponent (AmethystTuneProcessor& p)
     };
 
     for (Component* c : std::initializer_list<Component*> {
-             &recBtn, &editBtn, &undoBtn, &redoBtn, &snapBtn, &correctBtn, &clearBtn,
-             &zoomInBtn, &zoomOutBtn, &fitBtn, &splitBtn, &resetBtn, &roll })
+             &recBtn, &autoRecBtn, &editBtn, &undoBtn, &redoBtn, &snapBtn, &correctBtn, &clearBtn,
+             &zoomInBtn, &zoomOutBtn, &fitBtn, &splitBtn, &mergeBtn, &resetBtn, &roll })
         addAndMakeVisible (c);
 
     roll.onSelectionChanged = [this] { updateInspector(); };
@@ -773,6 +905,29 @@ void NoteEditorComponent::splitSelected()
     if (any) ve.applyEdit (std::move (v), "Split note");
 }
 
+void NoteEditorComponent::mergeSelected()
+{
+    const auto track = ve.getTrack();
+    const auto sel = roll.getSelection();
+    if (track == nullptr || sel.size() < 2) return;
+    auto v = ve.getNotes();
+    if (edit::mergeNotes (v, sel, *track))
+    {
+        ve.applyEdit (std::move (v), "Merge notes");
+        // The merged note keeps the first note's id; select it
+        for (const auto& n : ve.getNotes())
+            if (std::find (sel.begin(), sel.end(), n.id) != sel.end()) { roll.setSelection ({ n.id }); break; }
+    }
+    else
+    {
+        AlertWindow::showAsync (MessageBoxOptions::makeOptionsOk (
+                                    MessageBoxIconType::InfoIcon, "Can't merge these notes",
+                                    "Select two or more notes that are next to each other, with no other note in between.",
+                                    "OK", this),
+                                nullptr);
+    }
+}
+
 void NoteEditorComponent::confirm (const String& title, const String& message, const String& okText,
                                    std::function<void()> onOk)
 {
@@ -807,8 +962,10 @@ String NoteEditorComponent::statusText() const
 {
     switch (ve.getStatus())
     {
-        case VocalEditor::Status::empty:     return "No take - press REC";
-        case VocalEditor::Status::recording: return "Recording - play the song in FL";
+        case VocalEditor::Status::empty:     return ve.isAutoRecord() ? "AUTO REC waiting for FL to record"
+                                                                      : "No take - press REC";
+        case VocalEditor::Status::recording: return ve.isAutoSession() ? "Recording with FL - stop FL to finish"
+                                                                        : "Recording - play the song in FL";
         case VocalEditor::Status::analysing: return "Analysing " + String (roundToInt (ve.getProgress() * 100.0f)) + " %";
         case VocalEditor::Status::ready:     break;
     }
@@ -817,6 +974,7 @@ String NoteEditorComponent::statusText() const
     String s = String ((int) ve.getNotes().size()) + " notes";
     if (ve.isRenderPending()) s << "  -  rendering...";
     else if (! ve.isActive()) s << "  -  EDIT is off (live autotune)";
+    if (ve.isAutoRecord()) s << "  -  AUTO REC on";
     return s;
 }
 
@@ -827,6 +985,7 @@ void NoteEditorComponent::updateButtons()
     recBtn.setButtonText (st == VocalEditor::Status::recording ? "STOP" : "REC");
     recBtn.setToggleState (st == VocalEditor::Status::recording, dontSendNotification);
     recBtn.setEnabled (st != VocalEditor::Status::analysing);
+    autoRecBtn.setToggleState (ve.isAutoRecord(), dontSendNotification);
     editBtn.setToggleState (ve.isActive(), dontSendNotification);
     editBtn.setEnabled (ready);
     undoBtn.setEnabled (ready && ve.canUndo());
@@ -845,6 +1004,7 @@ void NoteEditorComponent::updateInspector()
     const bool on = first != nullptr && ve.hasTake();
     for (auto& s : fields) s.setEnabled (on);
     splitBtn.setEnabled (on);
+    mergeBtn.setEnabled (on && roll.getSelection().size() >= 2);
     resetBtn.setEnabled (on);
     if (! on) { repaint (inspectorArea); return; }
 
@@ -877,6 +1037,7 @@ bool NoteEditorComponent::keyPressed (const KeyPress& k)
         return true;
     }
     if (! mods.isAnyModifierKeyDown() && (code == 'S' || code == 's')) { snapBtn.triggerClick(); return true; }
+    if (! mods.isAnyModifierKeyDown() && (code == 'M' || code == 'm')) { mergeSelected(); return true; }
     if (code == KeyPress::escapeKey) { roll.setSelection ({}); return true; }
     if (code == KeyPress::backspaceKey || code == KeyPress::deleteKey) { resetBtn.triggerClick(); return true; }
 
@@ -964,6 +1125,8 @@ void NoteEditorComponent::resized()
     auto t = toolbarArea.reduced (12, 12);
     recBtn.setBounds (t.removeFromLeft (72));
     t.removeFromLeft (6);
+    autoRecBtn.setBounds (t.removeFromLeft (92));
+    t.removeFromLeft (6);
     editBtn.setBounds (t.removeFromLeft (84));
     t.removeFromLeft (14);
     undoBtn.setBounds (t.removeFromLeft (62));
@@ -998,6 +1161,8 @@ void NoteEditorComponent::resized()
     resetBtn.setBounds (ins.removeFromRight (70).withTrimmedTop (16));
     ins.removeFromRight (6);
     splitBtn.setBounds (ins.removeFromRight (70).withTrimmedTop (16));
+    ins.removeFromRight (6);
+    mergeBtn.setBounds (ins.removeFromRight (74).withTrimmedTop (16));
     ins.removeFromRight (16);
     const int w = ins.getWidth() / kNumFields;
     for (auto& s : fields)
@@ -1006,14 +1171,14 @@ void NoteEditorComponent::resized()
 
 // ================================================================= window
 NoteEditorWindow::NoteEditorWindow (AmethystTuneProcessor& p, LookAndFeel& lnf)
-    : DocumentWindow ("Amethyst Tune - Note Editor", theme::bg0, DocumentWindow::closeButton | DocumentWindow::minimiseButton)
+    : DocumentWindow ("WRPD Tune - Note Editor", theme::bg0, DocumentWindow::closeButton | DocumentWindow::minimiseButton)
 {
     setLookAndFeel (&lnf);
     setUsingNativeTitleBar (true);
     setContentOwned (new NoteEditorComponent (p), false);
     setResizable (true, false);
-    setResizeLimits (960, 520, 4000, 3000);
-    centreWithSize (1240, 760);
+    setResizeLimits (1100, 560, 4000, 3000);
+    centreWithSize (1340, 800);
 }
 
 NoteEditorWindow::~NoteEditorWindow()

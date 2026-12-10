@@ -1,5 +1,5 @@
 #!/bin/bash
-# Builds Amethyst Tune (AU + VST3 + Standalone) as a universal binary, installs
+# Builds WRPD Tune (AU + VST3 + Standalone) as a universal binary, installs
 # the plugins into ~/Library/Audio/Plug-Ins, runs the unit tests (Debug build)
 # and validates the AU with auval.
 #
@@ -34,7 +34,7 @@ fi
 
 echo ""
 echo "Done! Installed to:"
-echo "  ~/Library/Audio/Plug-Ins/VST3/Amethyst Tune.vst3"
-echo "  ~/Library/Audio/Plug-Ins/Components/Amethyst Tune.component"
+echo "  ~/Library/Audio/Plug-Ins/VST3/WRPD Tune.vst3"
+echo "  ~/Library/Audio/Plug-Ins/Components/WRPD Tune.component"
 echo ""
 echo "Now open FL Studio -> Options -> Manage plugins -> Find more plugins."

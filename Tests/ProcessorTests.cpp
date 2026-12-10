@@ -221,6 +221,68 @@ public:
             pump (100);
             expect (! r.isAutoKeyMode());
         }
+
+        {
+            beginTest ("Note editor piano keys: reference tone has the right pitch, stops on release, no allocation");
+            AmethystTuneProcessor p;
+            prepare (p);
+            juce::AudioBuffer<float> buf (p.getTotalNumInputChannels(), blockSize);
+            juce::MidiBuffer midi;
+            buf.clear();
+            p.processBlock (buf, midi); // warm-up
+
+            // Goertzel power of 'x' at frequency f
+            auto power = [] (const std::vector<float>& x, double f)
+            {
+                const double w = 2.0 * juce::MathConstants<double>::pi * f / fs, c = 2.0 * std::cos (w);
+                double s1 = 0.0, s2 = 0.0;
+                for (float v : x) { const double s0 = v + c * s1 - s2; s2 = s1; s1 = s0; }
+                return s1 * s1 + s2 * s2 - c * s1 * s2;
+            };
+            auto run = [&] (int blocks, std::vector<float>* out)
+            {
+                long allocs = 0;
+                for (int b = 0; b < blocks; ++b)
+                {
+                    buf.clear();
+                    {
+                        alloccount::Scoped counter;
+                        p.processBlock (buf, midi);
+                        allocs += counter.get();
+                    }
+                    if (out != nullptr)
+                        out->insert (out->end(), buf.getReadPointer (0), buf.getReadPointer (0) + blockSize);
+                }
+                return allocs;
+            };
+
+            p.getNotePreview().noteOn (69); // A4 = 440 Hz
+            long allocs = run (20, nullptr);   // let the attack settle
+            std::vector<float> held;
+            allocs += run (24, &held);         // ~0.25 s
+            const double atA = power (held, 440.0), atBb = power (held, 466.16), atAb = power (held, 415.30);
+            expect (atA > 50.0 * atBb && atA > 50.0 * atAb, "the tone should be A4 (440 Hz)");
+            float peak = 0.0f;
+            for (float v : held) peak = std::max (peak, std::abs (v));
+            expect (peak > 0.03f && peak < 0.5f, "reference tone level: " + juce::String (peak));
+
+            // Another key while held: the pitch follows
+            p.getNotePreview().noteOn (60); // C4 = 261.63 Hz
+            allocs += run (20, nullptr);
+            std::vector<float> held2;
+            allocs += run (24, &held2);
+            expect (power (held2, 261.63) > 50.0 * power (held2, 440.0), "the tone should move to C4");
+
+            // Release: silent again shortly after
+            p.getNotePreview().noteOff();
+            allocs += run (60, nullptr);       // ~0.64 s: the 60 ms release is below -80 dB by then
+            std::vector<float> after;
+            allocs += run (10, &after);
+            float rest = 0.0f;
+            for (float v : after) rest = std::max (rest, std::abs (v));
+            expect (rest < 1.0e-4f, "tone should stop after release, peak " + juce::String (rest));
+            expectEquals ((int) allocs, 0, "the reference tone must not allocate on the audio thread");
+        }
     }
 };
 

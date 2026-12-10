@@ -4,9 +4,10 @@
 #include "VocalFx.h"
 #include "AutoKeyDetector.h"
 #include "VocalEditor.h"
+#include "NotePreview.h"
 
 #ifndef JucePlugin_Name
- #define JucePlugin_Name "Amethyst Tune" // for the unit-test build, which isn't a plugin target
+ #define JucePlugin_Name "WRPD Tune" // for the unit-test build, which isn't a plugin target
 #endif
 
 class AmethystTuneProcessor : public juce::AudioProcessor,
@@ -59,6 +60,7 @@ public:
     juce::AudioProcessorValueTreeState apvts;
     TuneEngine& getEngine() { return engine; }
     VocalEditor& getVocalEditor() { return vocalEdit; }
+    NotePreview& getNotePreview() { return notePreview; } // piano-key reference tone
     std::atomic<int> presetChangeCounter { 0 };
     std::atomic<int> safetyResets { 0 }; // times the output guard had to step in
 
@@ -74,6 +76,7 @@ private:
     VocalFx fx;
     AutoKeyDetector autoKey;
     VocalEditor vocalEdit;
+    NotePreview notePreview;
     juce::AudioBuffer<float> monoScratch;
     int currentProgram = 0;
     double currentSampleRate = 44100.0;

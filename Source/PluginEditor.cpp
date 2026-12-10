@@ -557,10 +557,10 @@ void AmethystTuneEditor::paint (Graphics& g)
     g.drawLine (gx - 11.0f, gy - 3.0f, gx + 11.0f, gy - 3.0f, 1.0f);
 
     const Font titleFont (FontOptions (24.0f, Font::bold));
-    const float titleW = GlyphArrangement::getStringWidth (titleFont, "AMETHYST ");
+    const float titleW = GlyphArrangement::getStringWidth (titleFont, "WRPD ");
     g.setFont (titleFont);
     g.setColour (theme::text);
-    g.drawText ("AMETHYST", Rectangle<float> (56.0f, h.getY(), titleW + 10.0f, h.getHeight()), Justification::centredLeft);
+    g.drawText ("WRPD", Rectangle<float> (56.0f, h.getY(), titleW + 10.0f, h.getHeight()), Justification::centredLeft);
     g.setColour (theme::accent);
     g.drawText ("TUNE", Rectangle<float> (56.0f + titleW, h.getY(), 100.0f, h.getHeight()), Justification::centredLeft);
 

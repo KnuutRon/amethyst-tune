@@ -189,4 +189,46 @@ namespace edit
         }
         return false;
     }
+
+    // Merges the notes in 'ids' into one note spanning the first one's start to
+    // the last one's end (source positions). The notes must be neighbours: no
+    // other note may start in between. The merged note keeps the first note's
+    // id, settings and target pitch. Returns false (and changes nothing) if
+    // fewer than two notes are given or they aren't neighbours.
+    inline bool mergeNotes (std::vector<Note>& notes, const std::vector<int>& ids, const PitchTrack& t)
+    {
+        std::vector<size_t> idx;
+        for (size_t i = 0; i < notes.size(); ++i)
+            if (std::find (ids.begin(), ids.end(), notes[i].id) != ids.end())
+                idx.push_back (i);
+        if (idx.size() < 2) return false;
+
+        std::sort (idx.begin(), idx.end(), [&] (size_t a, size_t b) { return notes[a].start < notes[b].start; });
+        const size_t firstIdx = idx.front();
+        const int64_t s = notes[firstIdx].start;
+        int64_t e = s;
+        for (size_t i : idx) e = std::max (e, notes[i].end);
+
+        // Neighbours only: an unselected note starting inside the span blocks the merge
+        for (size_t i = 0; i < notes.size(); ++i)
+            if (std::find (idx.begin(), idx.end(), i) == idx.end() && notes[i].start >= s && notes[i].start < e)
+                return false;
+
+        Note m = notes[firstIdx];
+        const float target = m.targetPitch();
+        m.start = s;
+        m.end = e;
+        m.center = medianPitch (t, s, e, m.center);
+        m.pitchOffset = std::abs (m.pitchOffset) > 0.001f ? target - m.center : 0.0f;
+
+        std::vector<Note> out;
+        out.reserve (notes.size() - idx.size() + 1);
+        for (size_t i = 0; i < notes.size(); ++i)
+        {
+            if (i == firstIdx) out.push_back (m);
+            else if (std::find (idx.begin(), idx.end(), i) == idx.end()) out.push_back (notes[i]);
+        }
+        notes = std::move (out);
+        return true;
+    }
 }

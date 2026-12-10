@@ -24,10 +24,16 @@
       audio thread   captureInput / renderOutput - try-locks only, no allocation
       message thread everything else (notes, undo, UI)
       worker thread  analysis, FLAC encode/decode, rendering
+
+    AUTO REC: when on, a capture buffer is kept ready and the audio thread
+    starts capturing in the first block where the host is recording, so the
+    take always lines up with the clip the host records. A message-thread
+    timer finishes the take when the host stops recording.
 */
 class VocalEditor : public juce::ChangeBroadcaster,
                     private juce::Thread,
-                    private juce::AsyncUpdater
+                    private juce::AsyncUpdater,
+                    private juce::Timer
 {
 public:
     enum class Status { empty, recording, analysing, ready };
@@ -43,6 +49,11 @@ public:
     void stopRecording();
     void clearTake();
     void setActive (bool shouldBeActive);
+
+    // AUTO REC: record a take automatically whenever the host records
+    void setAutoRecord (bool shouldAutoRecord);
+    bool isAutoRecord() const          { return autoRec.load(); }
+    bool isAutoSession() const         { return autoSession.load(); } // current take was started by the host
     bool isActive() const              { return active.load(); }
     Status getStatus() const           { return status.load(); }
     float getProgress() const          { return progress.load(); }
@@ -98,7 +109,8 @@ public:
     bool waitUntilIdle (int timeoutMs);
 
     // ---- audio thread ---------------------------------------------------------
-    void captureInput (const float* a, const float* b, int n, int64_t hostPos, bool playing) noexcept;
+    void captureInput (const float* a, const float* b, int n, int64_t hostPos, bool playing,
+                       bool hostRecording = false) noexcept;
     void renderOutput (float* L, float* R, int n, int64_t hostPos, bool playing) noexcept;
 
 private:
@@ -109,6 +121,8 @@ private:
     void handleAsyncUpdate() override;
     void doAnalysis();
     void doRender();
+    void timerCallback() override;   // AUTO REC start/stop/arm (message thread)
+    void armAutoRecord();
 
     // configuration
     std::atomic<double> hostSampleRate { 0.0 };
@@ -177,6 +191,14 @@ private:
 
     std::atomic<int64_t> lastHostPos { 0 };
     std::atomic<bool> hostPlaying { false };
+
+    // AUTO REC
+    std::atomic<bool> autoRec { false };          // user setting
+    std::atomic<bool> autoArmed { false };        // capture buffer is ready for the next host recording
+    std::atomic<bool> autoSession { false };      // the running capture was started by the host
+    std::atomic<bool> autoStartPending { false }; // audio thread started a take; UI state not updated yet
+    std::atomic<bool> hostRecordingNow { false };
+    std::atomic<juce::uint32> lastCaptureCallMs { 0 };
 
     JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR (VocalEditor)
 };

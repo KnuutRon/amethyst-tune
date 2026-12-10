@@ -162,6 +162,7 @@ void AmethystTuneProcessor::prepareToPlay (double sampleRate, int samplesPerBloc
     autoKey.prepare (sampleRate);
     engine.prepare (sampleRate);
     fx.prepare (sampleRate);
+    notePreview.prepare (sampleRate);
     monoScratch.setSize (1, juce::jmax (512, samplesPerBlock));
     setLatencySamples (engine.getLatencySamples());
     vocalEdit.prepare (sampleRate, engine.getLatencySamples());
@@ -216,7 +217,7 @@ void AmethystTuneProcessor::processBlock (juce::AudioBuffer<float>& buffer, juce
     fp.outGainDb = pOutput->load();
     fp.bpm = 120.0;
     int64_t hostPos = 0;
-    bool hostPlaying = false;
+    bool hostPlaying = false, hostRecording = false;
     if (auto* ph = getPlayHead())
         if (auto pos = ph->getPosition())
         {
@@ -226,6 +227,7 @@ void AmethystTuneProcessor::processBlock (juce::AudioBuffer<float>& buffer, juce
             {
                 hostPos = *t;
                 hostPlaying = pos->getIsPlaying();
+                hostRecording = pos->getIsRecording();
             }
         }
 
@@ -271,7 +273,7 @@ void AmethystTuneProcessor::processBlock (juce::AudioBuffer<float>& buffer, juce
 
     // Note editor: record the dry vocal, then (when active) replace the tuned
     // output inside the take with the offline-rendered edit
-    vocalEdit.captureInput (L, R, numSamples, hostPos, hostPlaying);
+    vocalEdit.captureInput (L, R, numSamples, hostPos, hostPlaying, hostRecording);
     engine.process (L, R, numSamples, tp);
     vocalEdit.renderOutput (L, R, numSamples, hostPos, hostPlaying);
 
@@ -293,6 +295,10 @@ void AmethystTuneProcessor::processBlock (juce::AudioBuffer<float>& buffer, juce
                 L[start + i] = 0.5f * (L[start + i] + S[i]);
         }
     }
+
+    // Piano-key reference tone from the note editor: added after the FX so
+    // it stays a clean, dry pitch reference
+    notePreview.process (L, R, numSamples);
 
     protectOutput (L, R, numSamples);
 }

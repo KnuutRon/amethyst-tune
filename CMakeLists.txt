@@ -38,7 +38,7 @@ juce_add_plugin(AmethystTune
     PLUGIN_MANUFACTURER_CODE    Amth
     PLUGIN_CODE                 Amtn
     FORMATS                     AU VST3 Standalone
-    PRODUCT_NAME                "Amethyst Tune"
+    PRODUCT_NAME                "WRPD Tune"
     IS_SYNTH                    FALSE
     NEEDS_MIDI_INPUT            FALSE
     NEEDS_MIDI_OUTPUT           FALSE

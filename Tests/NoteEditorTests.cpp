@@ -102,13 +102,14 @@ namespace
     struct FakePlayHead : public juce::AudioPlayHead
     {
         int64_t pos = 0;
-        bool playing = false;
+        bool playing = false, recording = false;
         juce::Optional<PositionInfo> getPosition() const override
         {
             PositionInfo info;
             info.setTimeInSamples (pos);
             info.setTimeInSeconds ((double) pos / fs);
             info.setIsPlaying (playing);
+            info.setIsRecording (recording);
             info.setBpm (120.0);
             return info;
         }
@@ -251,6 +252,27 @@ public:
             expectWithinAbsoluteError (e[2].targetPitch(), target, 0.001f);
             expectWithinAbsoluteError (e[3].targetPitch(), target, 0.001f);
             expect (e[2].end == e[3].start && e[2].id != e[3].id);
+
+            beginTest ("Merge joins neighbouring notes and keeps the first note's target pitch");
+            const auto firstId = e[2].id;
+            expect (edit::mergeNotes (e, { e[3].id, e[2].id }, track), "merge the two halves back");
+            expectEquals ((int) e.size(), 5);
+            expect (e[2].id == firstId, "merged note keeps the first id");
+            expect (e[2].start == notes[2].start && e[2].end == notes[2].end, "spans both halves");
+            expectWithinAbsoluteError (e[2].targetPitch(), target, 0.001f);
+            expect (std::abs (e[2].center - notes[2].center) < 0.15f, "center re-measured over the whole note");
+
+            // Notes 1 and 2 are neighbours (only a gap between): allowed
+            auto g = notes;
+            expect (edit::mergeNotes (g, { g[1].id, g[2].id }, track));
+            expectEquals ((int) g.size(), 4);
+            expect (g[1].start == notes[1].start && g[1].end == notes[2].end);
+
+            // Notes 0 and 2 have note 1 in between: refused, nothing changes
+            auto h = notes;
+            expect (! edit::mergeNotes (h, { h[0].id, h[2].id }, track));
+            expect (h == notes, "unchanged after a refused merge");
+            expect (! edit::mergeNotes (h, { h[0].id }, track), "one note can't be merged");
         }
 
         beginTest ("Correct All / Snap to scale use the key and scale");
@@ -379,6 +401,75 @@ public:
             prepare (p4);
             p4.setStateInformation (plain.getData(), (int) plain.getSize());
             expect (p4.getVocalEditor().getStatus() == VocalEditor::Status::empty);
+        }
+
+        beginTest ("AUTO REC: recording in the host captures a take that lines up with it, without allocating");
+        {
+            auto pump = [] (int ms) { juce::MessageManager::getInstance()->runDispatchLoopUntil (ms); };
+            AmethystTuneProcessor p;
+            FakePlayHead ph;
+            p.setPlayHead (&ph);
+            prepare (p);
+            auto& ve = p.getVocalEditor();
+            long allocs = 0;
+
+            ve.setAutoRecord (true);
+            expect (ve.isAutoRecord());
+            expect (ve.getStatus() == VocalEditor::Status::empty);
+
+            // Host plays without recording: nothing is captured
+            play (p, ph, 0, (int64_t) (0.5 * fs), &x, allocs);
+            pump (150);
+            expect (ve.getStatus() == VocalEditor::Status::empty, "playing alone doesn't record");
+
+            // Host records from 'origin'
+            ph.recording = true;
+            play (p, ph, origin, (int64_t) x.size(), &x, allocs);
+            expectEquals ((int) allocs, 0, "allocations while AUTO REC captures");
+            pump (150);
+            expect (ve.getStatus() == VocalEditor::Status::recording, "the take started with the host");
+            expect (ve.isAutoSession());
+
+            // Host stops: one more (stopped) block, then the timer finishes the take
+            ph.recording = false;
+            {
+                juce::AudioBuffer<float> buf (p.getTotalNumInputChannels(), blockSize);
+                juce::MidiBuffer midi;
+                buf.clear();
+                p.processBlock (buf, midi);
+            }
+            pump (250);
+            expect (ve.waitUntilIdle (30000), "analysis finished");
+            expect (ve.hasTake());
+            expect (ve.getOrigin() == origin, "take lines up with where the host recorded");
+            expectEquals ((int) ve.getNotes().size(), 5, "notes found in the auto take");
+
+            // The next host recording replaces the take (AUTO REC re-armed itself)
+            const int64_t origin2 = origin + (int64_t) (10.0 * fs);
+            pump (150);
+            ph.recording = true;
+            play (p, ph, origin2, (int64_t) x.size(), &x, allocs);
+            expectEquals ((int) allocs, 0, "allocations on the second AUTO REC take");
+            ph.recording = false;
+            {
+                juce::AudioBuffer<float> buf (p.getTotalNumInputChannels(), blockSize);
+                juce::MidiBuffer midi;
+                buf.clear();
+                p.processBlock (buf, midi);
+            }
+            pump (250);
+            expect (ve.waitUntilIdle (30000));
+            expect (ve.getOrigin() == origin2, "second recording replaced the take");
+
+            // The setting is saved with the project
+            juce::MemoryBlock st;
+            p.getStateInformation (st);
+            AmethystTuneProcessor q;
+            prepare (q);
+            q.setStateInformation (st.getData(), (int) st.getSize());
+            expect (q.getVocalEditor().isAutoRecord(), "AUTO REC restored");
+            expect (q.getVocalEditor().waitUntilIdle (30000));
+            p.setPlayHead (nullptr);
         }
     }
 };
